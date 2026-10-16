@@ -9,7 +9,7 @@
 const CONFIG = {
   SPREADSHEET_ID: '1hRx_unC2Hx5Afg1ZoE5FUoQhbXwjSTWA6I-0ekS25dc',
   // Địa chỉ giao diện trên Cloudflare Pages (dùng cho link trong email) — SỬA THÀNH ĐỊA CHỈ THẬT
-  APP_URL: 'https://hrm-nghiphep.pages.dev/',
+  APP_URL: 'https://npn.truongduoc.workers.dev/',
   VERSION: 'HRM_V320',
 
   SHEETS: {
