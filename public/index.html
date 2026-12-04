@@ -121,19 +121,45 @@
     .page.active { display:block; }
     @keyframes fadeIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 
-    /* LOGIN */
-    #page-login { display:flex; align-items:center; justify-content:center; min-height:100vh; background:var(--navy); position:fixed; inset:0; z-index:200; padding:20px; }
+    /* LOGIN V2 — scoped to login screen only */
+    #page-login { --accent:#087451; --muted:#60776b; position:fixed; inset:0; z-index:200; display:grid; grid-template-columns: minmax(0,1.08fr) minmax(0,1fr); min-height:100vh; overflow:auto; background:#f5f8f6; color:#173d2e; }
     #page-login.hidden { display:none; }
-    .login-bg { position:absolute; inset:0; overflow:hidden; }
-    .login-bg::before { content:''; position:absolute; top:-200px; right:-200px; width:600px; height:600px; border-radius:50%; background:radial-gradient(circle,rgba(232,160,32,0.06) 0%,transparent 70%); }
-    .login-card { background:var(--navy-light); border:1px solid var(--card-border); border-radius:20px; padding:0 42px 42px; width:100%; max-width:420px; position:relative; z-index:1; overflow:hidden; }
-    .login-card::before { content:''; display:block; height:5px; width:calc(100% + 84px); margin:0 -42px 34px; background:linear-gradient(90deg,var(--accent) 0%,var(--gold) 50%,var(--accent) 100%); }
-    .login-logo { text-align:center; margin-bottom:26px; }
-    .login-logo-icon { width:80px; height:80px; background:#fff; border-radius:16px; display:inline-flex; align-items:center; justify-content:center; font-size:28px; margin-bottom:14px; box-shadow:0 4px 24px rgba(0,0,0,0.2); padding:8px; }
-    .login-logo h1 { font-size:1.3rem; font-weight:800; line-height:1.2; }
-    .login-logo p { font-size:0.78rem; color:var(--accent); margin-top:5px; font-weight:600; }
-    .login-error { display:none; margin-top:13px; background:rgba(208,57,43,0.12); border:1px solid rgba(208,57,43,0.35); border-radius:8px; padding:10px 13px; font-size:0.8rem; color:#e05c50; }
-    @media (max-width:480px){ .login-card { padding:0 22px 28px; } .login-card::before { width:calc(100% + 44px); margin:0 -22px 26px; } }
+    .login-bg { position:relative; isolation:isolate; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between; padding:clamp(28px,5vw,76px); background:linear-gradient(145deg,#063c2c,#087451 72%,#168568); color:#fff; min-height:100%; }
+    .login-bg::before { content:''; position:absolute; z-index:-1; width:650px; height:650px; bottom:-350px; right:-270px; border-radius:50%; border:1px solid #ffffff20; box-shadow:0 0 0 45px #ffffff0a,0 0 0 90px #ffffff0a,0 0 0 135px #ffffff0a,0 0 0 180px #ffffff0a; }
+    .login-logo { display:flex; align-items:center; gap:16px; }
+    .login-logo-icon { width:76px; height:76px; background:#fff; border-radius:14px; display:flex; align-items:center; justify-content:center; flex-shrink:0; padding:8px; }
+    .login-logo p { font-size:.76rem; line-height:1.6; color:#d4e9df; }
+    .login-logo strong { display:block; font-size:1.05rem; color:white; margin-top:4px; }
+    .login-intro { padding:50px 0; }
+    .login-eyebrow { font-size:.72rem; font-weight:700; letter-spacing:1.8px; text-transform:uppercase; }
+    .login-intro .login-eyebrow { color:#bce6d1; }
+    .login-intro h1 { font-size:clamp(2rem,3.3vw,3.6rem); line-height:1.2; margin:18px 0; font-weight:800; letter-spacing:-.035em; }
+    .login-intro p { color:#d5e9df; line-height:1.7; font-size:1rem; }
+    .login-rule { width:52px; height:3px; background:#e1c480; margin:26px 0; border-radius:4px; }
+    .login-features { list-style:none; display:grid; gap:15px; font-size:.9rem; color:#e3f1e9; }
+    .login-features li { display:flex; align-items:center; gap:12px; }
+    .login-features li::before { content:'✓'; display:grid; place-items:center; width:25px; height:25px; flex-shrink:0; border-radius:50%; background:#ffffff20; color:white; }
+    .login-brand-footer { color:#c3e2d3; font-size:.75rem; line-height:1.6; }
+    .login-panel { display:flex; align-items:center; justify-content:center; padding:clamp(24px,5vw,80px); min-width:0; }
+    .login-card { width:100%; max-width:440px; color:#173d2e; }
+    .login-card .login-eyebrow { color:#087451; }
+    .login-card h2 { font-size:clamp(2rem,3vw,2.8rem); line-height:1.2; margin:16px 0 10px; letter-spacing:-.04em; }
+    .login-subtitle { color:#60776b; line-height:1.7; margin-bottom:32px; font-size:.9rem; }
+    #page-login .form-label { color:#294a39; font-size:.78rem; font-weight:700; }
+    #page-login .form-input { background:#fff; color:#173d2e; border:1px solid #c6d9ce; border-radius:10px; padding:16px 65px 16px 15px; min-height:54px; font-size:1rem; }
+    #page-login .form-input:focus { border-color:#087451; box-shadow:0 0 0 3px #08745118; }
+    #page-login .form-input::placeholder { color:#81958a; letter-spacing:0; font-family:inherit; }
+    #page-login .form-hint { color:#60776b; line-height:1.6; margin-top:9px; }
+    #page-login #login-btn { background:#087451; color:white; border:0; border-radius:10px; min-height:52px; justify-content:center; box-shadow:none; }
+    #page-login #login-btn:hover:not(:disabled) { background:#065c41; }
+    #page-login #login-btn:disabled { opacity:.65; cursor:not-allowed; }
+    #page-login #login-btn:focus-visible { outline:3px solid #93c8b0; outline-offset:3px; }
+    #page-login .spinner { border-color:#ffffff55; border-top-color:white; }
+    .login-error { display:none; margin-top:13px; background:#fff0ef; border:1px solid #efb7b1; border-radius:8px; padding:12px; font-size:.82rem; color:#a52c23; line-height:1.5; }
+    .login-note { background:#e8f2ec; border:1px solid #d6e7dd; padding:14px 16px; border-radius:10px; margin-top:22px; font-size:.8rem; line-height:1.65; color:#385e49; }
+    .login-version { border-top:1px solid #dce7df; margin-top:28px; padding-top:16px; font-size:.72rem; color:#60776b; text-align:center; }
+    @media(max-width:760px) { #page-login { grid-template-columns:1fr; align-content:start; } .login-bg { min-height:0; padding:24px; } .login-intro { padding:26px 0 8px; } .login-intro h1 { font-size:1.8rem; margin:10px 0; } .login-features,.login-rule,.login-brand-footer { display:none; } .login-logo-icon { width:54px;height:54px; } .login-logo-icon img { max-width:100%;max-height:100%; } .login-panel { padding:30px 24px 40px; } .login-subtitle { margin-bottom:22px; } }
+
 
     /* FORM */
     .form-group { margin-bottom:16px; }
@@ -324,8 +350,7 @@
 
 <!-- ĐĂNG NHẬP -->
 <div id="page-login">
-  <div class="login-bg"></div>
-  <div class="login-card">
+  <section class="login-bg" aria-label="Giới thiệu hệ thống">
     <div class="login-logo">
       <div class="login-logo-icon">
         <img src="https://drive.google.com/thumbnail?id=1FfCVDePSPSRvp2uf12xtrB4AYIpab-SG&sz=w200"
@@ -333,9 +358,22 @@
              style="width:52px;height:52px;object-fit:contain" alt="UMP" />
         <span style="display:none">🏥</span>
       </div>
-      <h1>HRM - Sổ tay Quản lý nghỉ phép</h1>
-      <p>Đại học Y Dược TP. Hồ Chí Minh</p>
+      <div><p>ĐẠI HỌC Y DƯỢC TP. HỒ CHÍ MINH</p><strong>TRƯỜNG DƯỢC</strong></div>
     </div>
+    <div class="login-intro">
+      <div class="login-eyebrow">Digital Workplace · HRM</div>
+      <h1>HỆ THỐNG<br>QUẢN LÝ NGHỈ PHÉP</h1>
+      <p>Viên chức – Người lao động</p>
+      <div class="login-rule"></div>
+      <ul class="login-features"><li>Đăng ký và theo dõi đơn nghỉ phép</li><li>Quản lý quy trình xét duyệt theo đơn vị</li><li>Tra cứu số dư phép và tổng hợp báo cáo</li></ul>
+    </div>
+    <div class="login-brand-footer">Trường Dược · School of Pharmacy</div>
+  </section>
+  <main class="login-panel">
+    <div class="login-card">
+      <div class="login-eyebrow">Cổng quản lý nội bộ</div>
+      <h2>Đăng nhập</h2>
+      <p class="login-subtitle">Chào mừng đến với Sổ tay Quản lý nghỉ phép.</p>
     <div class="form-group">
       <label class="form-label" for="login-cccd">SỐ CĂN CƯỚC CÔNG DÂN (CCCD)</label>
       <div style="position:relative">
@@ -348,8 +386,11 @@
       <div class="form-hint">Nhập đủ 12 số (kể cả số 0 ở đầu) — hệ thống tự động đăng nhập</div>
     </div>
     <button class="btn btn-primary" id="login-btn" style="width:100%;padding:13px;font-size:0.95rem" disabled onclick="doLogin()">🔐 Đăng nhập</button>
-    <div id="login-error" class="login-error"></div>
-  </div>
+    <div id="login-error" class="login-error" role="alert"></div>
+
+
+    </div>
+  </main>
 </div>
 
 <!-- MODAL: CHỌN ĐƠN VỊ -->
