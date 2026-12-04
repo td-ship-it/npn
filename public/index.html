@@ -620,6 +620,11 @@
         <div class="holiday-alert-title">🎓 Thông báo kỳ nghỉ Giảng viên</div>
         <div class="holiday-alert-body" id="lecturer-holiday-warn-text"></div>
       </div>
+      <div class="form-group" id="req-unit-group" style="display:none">
+        <label class="form-label">ĐƠN VỊ ĐỨNG TÊN ĐƠN *</label>
+        <select id="req-unit" class="form-input" onchange="onUnitChange()"></select>
+        <div class="form-hint" id="req-unit-hint"></div>
+      </div>
       <div class="form-row">
         <div class="form-group">
           <label class="form-label">TỪ NGÀY *</label>
@@ -998,6 +1003,9 @@ const isManager  = r => r === 'manager'  || r === 'manager_lecturer';
 const isAdmin    = r => r === 'admin';
 const isHR       = r => r === 'hr' || isAdmin(r);   // Quản trị có toàn bộ quyền Nhân sự
 const canApprove = r => isManager(r) || isHR(r);
+// Vai trò hiệu lực: trưởng đơn vị theo sheet UNITS được xem như manager dù cột role ghi employee/lecturer
+const effRole = u => (u && u.is_manager && !isManager(u.role) && !isHR(u.role))
+  ? (isLecturer(u.role) ? 'manager_lecturer' : 'manager') : (u ? u.role : '');
 const baseStatus = s => String(s || '').replace(/(_partial_returned)+$/, '');
 const isUsedStatus = s => ['approved', 'hr_confirmed'].includes(baseStatus(s));
 
@@ -1239,14 +1247,20 @@ async function initApp() {
   if (!u) return doLogout();
   $('user-avatar').textContent = (u.name || '?').trim().split(/\s+/).pop().charAt(0).toUpperCase();
   $('sidebar-name').textContent = u.name;
-  $('sidebar-dept').textContent = u.departments && u.departments.length > 1
-    ? `${u.department} (+${u.departments.length - 1} đơn vị khác)` : u.department;
+  const primaryUnit = (u.units || []).find(x => x.primary);
+  if (primaryUnit) {
+    const extra = (u.units || []).length - 1;
+    $('sidebar-dept').textContent = primaryUnit.unit + (extra > 0 ? ` (+${extra} kiêm nhiệm)` : '');
+  } else {
+    $('sidebar-dept').textContent = u.departments && u.departments.length > 1
+      ? `${u.department} (+${u.departments.length - 1} đơn vị khác)` : u.department;
+  }
   const rb = $('sidebar-role-badge');
   rb.className = 'role-badge badge-' + (ROLE_LABELS[u.role] ? u.role : 'employee');
   rb.textContent = ROLE_LABELS[u.role] || u.role;
 
   updateQuota(u);
-  buildNav(u.role);
+  buildNav(effRole(u));
   if (isLecturer(u.role)) await loadHolidayInfoBox();
   navigateTo('dashboard');
 }
@@ -1380,7 +1394,7 @@ async function loadDashboard() {
   const u = state.user;
   if (!u) return;
 
-  if (!canApprove(u.role)) {
+  if (!canApprove(effRole(u))) {
     const used = u.used_leave_days || 0, total = u.annual_leave_days || 12;
     const rem = total - used, pct = Math.min(Math.round((used / total) * 100), 100);
     const holidayCards = isLecturer(u.role)
@@ -1425,7 +1439,7 @@ async function loadDashboard() {
     container.innerHTML = emptyHTML('📭', 'Chưa có đơn nghỉ phép nào.', extra);
     return;
   }
-  renderRequestsTable(canApprove(u.role) ? reqs.slice(0, 8) : reqs, container, { compact: !canApprove(u.role) });
+  renderRequestsTable(canApprove(effRole(u)) ? reqs.slice(0, 8) : reqs, container, { compact: !canApprove(effRole(u)) });
 }
 
 // ============================================================
@@ -1450,10 +1464,11 @@ async function loadApprovalRequests() {
   const status = $('filter-approval-status').value;
   const df = $('filter-approval-dept');
   const u = state.user;
-  if (u.departments && u.departments.length > 1 && df.options.length <= 1) {
-    df.innerHTML = '<option value="all">Tất cả đơn vị</option>' + u.departments.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+  const myUnits = u.headed_units && u.headed_units.length ? u.headed_units : (u.departments || []);
+  if (myUnits.length > 1 && df.options.length <= 1) {
+    df.innerHTML = '<option value="all">Tất cả đơn vị</option>' + myUnits.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
   }
-  df.style.display = u.departments && u.departments.length > 1 ? '' : 'none';
+  df.style.display = myUnits.length > 1 ? '' : 'none';
 
   const res = await apiCall('leave-requests', { status, scope: 'team' });
   if (!res.success) { c.innerHTML = emptyHTML('⚠️', res.message); return; }
@@ -1581,10 +1596,29 @@ function openCreateModal() {
   $('lecturer-holiday-warn').style.display = 'none';
   $('submit-btn').disabled = false;
   setRadio('half_day', 'none');
+  fillUnitSelect();
   const t = todayISO();
   $('req-from').min = t; $('req-to').min = t;
   onHalfDayChange();
   openModal('modal-create');
+}
+
+function fillUnitSelect() {
+  const units = state.user.units || [];
+  const grp = $('req-unit-group'), sel = $('req-unit');
+  if (units.length <= 1) { grp.style.display = 'none'; sel.innerHTML = ''; return; }
+  const sorted = units.slice().sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
+  sel.innerHTML = sorted.map(x => `<option value="${esc(x.unit)}">${esc(x.unit)}${x.primary ? ' (đơn vị chính)' : ' (kiêm nhiệm)'}</option>`).join('');
+  grp.style.display = '';
+  onUnitChange();
+}
+
+function onUnitChange() {
+  const unit = $('req-unit').value;
+  const headed = (state.user.headed_units || []).includes(unit);
+  $('req-unit-hint').textContent = headed
+    ? 'Bạn là trưởng đơn vị này: đơn tự duyệt và chuyển Nhân sự xác nhận.'
+    : 'Đơn sẽ do trưởng đơn vị này phê duyệt.';
 }
 
 function onHalfDayChange() {
@@ -1661,7 +1695,9 @@ async function submitLeaveRequest() {
   if (!reason) return showError('create-error', 'Vui lòng nhập lý do');
 
   btn.disabled = true; btn.textContent = '⏳ Đang gửi...';
-  const res = await apiCall('leave-request', { from_date: isoToVN(from), to_date: isoToVN(to), reason, attachment, half_day: halfDay });
+  const payload = { from_date: isoToVN(from), to_date: isoToVN(to), reason, attachment, half_day: halfDay };
+  if ($('req-unit-group').style.display !== 'none' && $('req-unit').value) payload.unit_name = $('req-unit').value;
+  const res = await apiCall('leave-request', payload);
   btn.disabled = false; btn.textContent = '📤 Gửi đơn';
 
   if (res.success) {
@@ -1702,7 +1738,7 @@ async function openRequestModal(id, action) {
   openModal('modal-approve');
 
   let infoHtml = '';
-  if (canApprove(state.user.role) && req.employee_id) {
+  if (canApprove(effRole(state.user)) && req.employee_id) {
     const li = await apiCall('employee-leave-info', { cccd: req.employee_id, date: req.from_date });
     if (li.success) infoHtml = leaveInfoBoxHTML(li, req);
   }
