@@ -375,7 +375,7 @@
       <h2>Đăng nhập</h2>
       <p class="login-subtitle">Chào mừng đến với Sổ tay Quản lý nghỉ phép.</p>
     <div class="form-group">
-      <label class="form-label" for="login-cccd">SỐ CĂN CƯỚC CÔNG DÂN (CCCD)</label>
+      <label class="form-label" for="login-cccd">MÃ SỐ NHÂN VIÊN</label>
       <div style="position:relative">
         <input type="text" id="login-cccd" class="form-input mono" inputmode="numeric"
                placeholder="Nhập 12 số CCCD..." maxlength="12" autocomplete="off"
@@ -383,7 +383,7 @@
                onkeydown="if(event.key==='Enter'&&this.value.length===12)doLogin()" />
         <span id="cccd-counter" style="position:absolute;right:13px;top:50%;transform:translateY(-50%);font-size:0.72rem;font-family:'JetBrains Mono',monospace;color:var(--muted);pointer-events:none">0/12</span>
       </div>
-      <div class="form-hint">Nhập đủ 12 số (kể cả số 0 ở đầu) — hệ thống tự động đăng nhập</div>
+      
     </div>
     <button class="btn btn-primary" id="login-btn" style="width:100%;padding:13px;font-size:0.95rem" disabled onclick="doLogin()">🔐 Đăng nhập</button>
     <div id="login-error" class="login-error" role="alert"></div>
