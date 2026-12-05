@@ -319,6 +319,7 @@
     .holiday-type-badge { display:inline-flex; align-items:center; gap:5px; font-size:0.75rem; font-weight:700; padding:3px 10px; border-radius:20px; }
     .holiday-type-summer { background:rgba(243,156,18,0.15); color:var(--gold); }
     .holiday-type-tet    { background:rgba(231,76,60,0.15);  color:var(--red); }
+    .holiday-type-le     { background:rgba(52,152,219,0.15); color:var(--sky); }
 
     @keyframes shake { 0%,100% { transform:translateX(0); } 20% { transform:translateX(-8px); } 40% { transform:translateX(8px); } 60% { transform:translateX(-5px); } 80% { transform:translateX(5px); } }
     .menu-toggle { display:none; background:transparent; border:none; color:var(--white); font-size:1.3rem; cursor:pointer; padding:4px; }
@@ -620,10 +621,13 @@
         <div class="holiday-alert-title">🎓 Thông báo kỳ nghỉ Giảng viên</div>
         <div class="holiday-alert-body" id="lecturer-holiday-warn-text"></div>
       </div>
-      <div class="form-group" id="req-unit-group" style="display:none">
-        <label class="form-label">ĐƠN VỊ ĐỨNG TÊN ĐƠN *</label>
-        <select id="req-unit" class="form-input" onchange="onUnitChange()"></select>
-        <div class="form-hint" id="req-unit-hint"></div>
+      <div class="form-group" id="req-type-group" style="display:none">
+        <label class="form-label">LOẠI ĐƠN</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label class="choice"><input type="radio" name="leave_type" value="annual" checked onchange="onLeaveTypeChange()" /> 📅 Phép năm</label>
+          <label class="choice"><input type="radio" name="leave_type" value="summer_comp" onchange="onLeaveTypeChange()" /> ⛱️ Nghỉ bù hè</label>
+        </div>
+        <div class="form-hint" id="req-type-hint"></div>
       </div>
       <div class="form-row">
         <div class="form-group">
@@ -747,7 +751,7 @@
 <div class="modal-overlay" id="modal-holiday">
   <div class="modal" style="max-width:480px">
     <div class="modal-header">
-      <div class="modal-title" id="holiday-modal-title">⛱️ Thêm kỳ nghỉ Giảng viên</div>
+      <div class="modal-title" id="holiday-modal-title">⛱️ Thêm kỳ nghỉ / ngày lễ</div>
       <button class="modal-close" onclick="closeModal('modal-holiday')">✕</button>
     </div>
     <div class="modal-body">
@@ -759,8 +763,15 @@
         <div class="form-group">
           <label class="form-label">LOẠI KỲ NGHỈ *</label>
           <select id="h-type" class="form-input">
-            <option value="summer">⛱️ Nghỉ hè</option>
-            <option value="tet">🎆 Nghỉ Tết</option>
+            <option value="summer">⛱️ Nghỉ hè giảng viên</option>
+            <option value="le_tet_duong_lich">🎉 Tết Dương lịch (mọi người)</option>
+            <option value="le_tet_nguyen_dan">🧧 Tết Nguyên đán (mọi người)</option>
+            <option value="le_gio_to">🏯 Giỗ Tổ Hùng Vương (mọi người)</option>
+            <option value="le_30_4">🇻🇳 30/4 – 1/5 (mọi người)</option>
+            <option value="le_quoc_khanh">🇻🇳 Quốc khánh 2/9 (mọi người)</option>
+            <option value="le_van_hoa">📚 Ngày Văn hóa Việt Nam 24/11 (mọi người)</option>
+            <option value="le_thuong_binh">🕯️ Ngày Thương binh, liệt sĩ 27/7 (mọi người)</option>
+            <option value="le_khac">📌 Ngày nghỉ khác (mọi người)</option>
           </select>
         </div>
       </div>
@@ -995,7 +1006,24 @@ const STATUS_LABELS = {
 const RETURN_STATUS_LABELS = {
   return_pending: '⏳ Chờ Nhân sự duyệt trả', return_confirmed: '✅ Đã trả phép', return_rejected: '❌ Trả phép bị từ chối'
 };
-const HOLIDAY_LABELS = { summer: '⛱️ Nghỉ hè', tet: '🎆 Nghỉ Tết' };
+const HOLIDAY_LABELS = {
+  summer: '⛱️ Nghỉ hè giảng viên', tet: '🎆 Nghỉ Tết giảng viên (cũ)',
+  le_tet_duong_lich: '🎉 Tết Dương lịch', le_tet_nguyen_dan: '🧧 Tết Nguyên đán', le_gio_to: '🏯 Giỗ Tổ Hùng Vương',
+  le_30_4: '🇻🇳 30/4 – 1/5', le_quoc_khanh: '🇻🇳 Quốc khánh 2/9', le_van_hoa: '📚 Ngày Văn hóa Việt Nam 24/11',
+  le_thuong_binh: '🕯️ Ngày Thương binh, liệt sĩ 27/7', le_khac: '📌 Ngày nghỉ khác'
+};
+const isPublicHoliday = t => String(t || '').startsWith('le_');
+const holidayLabel = t => HOLIDAY_LABELS[t] || t;
+/** Ngày lễ chung (yyyy-m-d) từ state.holidays */
+function publicHolidaySet() {
+  const set = {};
+  (state.holidays || []).filter(h => isPublicHoliday(h.type)).forEach(h => {
+    const f = parseDate(h.from_date), t = parseDate(h.to_date);
+    if (!f || !t) return;
+    for (const d = new Date(f); d <= t; d.setDate(d.getDate() + 1)) set[`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`] = h;
+  });
+  return set;
+}
 const RETURN_TYPE_LABELS = { full: 'Toàn bộ', partial: 'Một phần', half: 'Nửa ngày' };
 
 const isLecturer = r => r === 'lecturer' || r === 'manager_lecturer';
@@ -1005,7 +1033,7 @@ const isHR       = r => r === 'hr' || isAdmin(r);   // Quản trị có toàn b�
 const canApprove = r => isManager(r) || isHR(r);
 // Vai trò hiệu lực: trưởng đơn vị theo sheet UNITS được xem như manager dù cột role ghi employee/lecturer
 const effRole = u => (u && u.is_manager && !isManager(u.role) && !isHR(u.role))
-  ? (isLecturer(u.role) ? 'manager_lecturer' : 'manager') : (u ? u.role : '');
+  ? (u.is_lecturer ? 'manager_lecturer' : 'manager') : (u ? u.role : '');
 const baseStatus = s => String(s || '').replace(/(_partial_returned)+$/, '');
 const isUsedStatus = s => ['approved', 'hr_confirmed'].includes(baseStatus(s));
 
@@ -1071,7 +1099,12 @@ function yearsSince(s) {
   return Math.max(0, y);
 }
 function annualLeaveFrom(s) { return parseDate(s) ? Math.min(12 + Math.floor(yearsSince(s) / 5), 18) : 12; }
-function calcWorkingDays(s, e) { let c = 0; const d = new Date(s); while (d <= e) { const w = d.getDay(); if (w && w !== 6) c++; d.setDate(d.getDate() + 1); } return c; }
+function calcWorkingDays(s, e) {
+  const ph = publicHolidaySet();
+  let c = 0; const d = new Date(s);
+  while (d <= e) { const w = d.getDay(); if (w && w !== 6 && !ph[`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`]) c++; d.setDate(d.getDate() + 1); }
+  return c;
+}
 function availableDays(u) { return (u.annual_leave_days || 0) - (u.used_leave_days || 0) - (u.pending_leave_days || 0); }
 
 function openModal(id)  { $(id).classList.add('open'); }
@@ -1261,7 +1294,7 @@ async function initApp() {
 
   updateQuota(u);
   buildNav(effRole(u));
-  if (isLecturer(u.role)) await loadHolidayInfoBox();
+  await loadHolidayInfoBox();   // ngày lễ chung cho mọi người; kỳ nghỉ hè thêm cho giảng viên
   navigateTo('dashboard');
 }
 
@@ -1269,13 +1302,13 @@ async function loadHolidayInfoBox() {
   const res = await apiCall('holiday-settings', { year: 'all' });
   state.holidays = res.success ? (res.holidays || []) : [];
   const ly = state.user.leave_year_start || leaveYearOf();
-  const current = state.holidays.filter(h => h.year === ly);
+  const current = state.holidays.filter(h => h.year === ly && (state.user.is_lecturer ? h.type !== 'tet' : isPublicHoliday(h.type)));
   const box = $('holiday-info-box');
   if (!current.length) { box.style.display = 'none'; return; }
   box.style.display = 'block';
   box.innerHTML = `<div class="holiday-box">
-    <div class="holiday-box-title">Kỳ nghỉ năm học ${leaveYearLabel(ly)}</div>
-    ${current.map(h => `<div class="holiday-item">${HOLIDAY_LABELS[h.type] || esc(h.type)} <span>${esc(h.from_date)} → ${esc(h.to_date)}</span></div>`).join('')}
+    <div class="holiday-box-title">Kỳ nghỉ, ngày lễ năm học ${leaveYearLabel(ly)}</div>
+    ${current.map(h => `<div class="holiday-item">${esc(holidayLabel(h.type))} <span>${esc(h.from_date)}${h.to_date !== h.from_date ? ' → ' + esc(h.to_date) : ''}</span></div>`).join('')}
   </div>`;
 }
 
@@ -1286,7 +1319,8 @@ function updateQuota(u) {
   $('quota-remain').textContent = `Còn: ${fmtDays(total - used)} ngày`;
   $('quota-label').innerHTML = `Phép năm học ${esc(u.leave_year || '')} <span style="color:var(--sky);font-weight:600">(${total} ngày)</span><br>
     <span style="font-size:0.65rem;color:var(--muted)">${esc(u.leave_year_from || '')} – ${esc(u.leave_year_to || '')} · Thâm niên ${u.seniority_years || 0} năm</span>
-    ${pending > 0 ? `<br><span style="font-size:0.65rem;color:var(--gold)">Đang chờ duyệt: ${fmtDays(pending)} ngày</span>` : ''}`;
+    ${pending > 0 ? `<br><span style="font-size:0.65rem;color:var(--gold)">Đang chờ duyệt: ${fmtDays(pending)} ngày</span>` : ''}
+    ${u.summer_comp_days > 0 ? `<br><span style="font-size:0.65rem;color:var(--lilac)">Nghỉ bù hè: ${fmtDays(u.summer_comp_days)} ngày (không trừ phép)</span>` : ''}`;
 }
 
 function buildNav(role) {
@@ -1297,9 +1331,9 @@ function buildNav(role) {
     employee: [...base, mine], lecturer: [...base, mine],
     manager: [...base, approval, mine], manager_lecturer: [...base, approval, mine],
     hr: [...base, { icon: '📋', label: 'Tất cả đơn', page: 'hr', badge: true },
-         { icon: '⛱️', label: 'Kỳ nghỉ GV', page: 'holidays' }, { icon: '👥', label: 'Nhân viên', page: 'employees' }, mine],
+         { icon: '⛱️', label: 'Kỳ nghỉ & ngày lễ', page: 'holidays' }, { icon: '👥', label: 'Nhân viên', page: 'employees' }, mine],
     admin: [...base, { icon: '📋', label: 'Tất cả đơn', page: 'hr', badge: true },
-         { icon: '⛱️', label: 'Kỳ nghỉ GV', page: 'holidays' }, { icon: '👥', label: 'Nhân viên', page: 'employees' },
+         { icon: '⛱️', label: 'Kỳ nghỉ & ngày lễ', page: 'holidays' }, { icon: '👥', label: 'Nhân viên', page: 'employees' },
          { icon: '📜', label: 'Nhật ký hệ thống', page: 'logs' }, { icon: '🛠️', label: 'Quản trị hệ thống', page: 'system' }, mine]
   }[role] || [...base, mine];
   document.querySelectorAll('.admin-only').forEach(el => el.style.display = isAdmin(role) ? '' : 'none');
@@ -1339,7 +1373,7 @@ const PAGE_META = {
   'my-requests': { title: 'Đơn nghỉ của tôi',    sub: 'Danh sách đơn xin nghỉ phép' },
   approval:      { title: 'Phê duyệt đơn',       sub: 'Xem xét và phê duyệt đơn' },
   hr:            { title: 'Quản lý nghỉ phép',   sub: 'Toàn bộ đơn trong hệ thống' },
-  holidays:      { title: 'Kỳ nghỉ Giảng viên',  sub: 'Cài đặt nghỉ hè & nghỉ Tết theo năm học' },
+  holidays:      { title: 'Kỳ nghỉ & ngày lễ',   sub: 'Nghỉ hè giảng viên và ngày nghỉ lễ, Tết chung theo năm học' },
   employees:     { title: 'Danh sách nhân viên', sub: 'Quản lý hồ sơ nhân sự' },
   logs:          { title: 'Nhật ký hệ thống',    sub: 'Mọi thao tác được ghi lại' },
   system:        { title: 'Quản trị hệ thống',   sub: 'Thông tin & công cụ quản trị' }
@@ -1397,12 +1431,12 @@ async function loadDashboard() {
   if (!canApprove(effRole(u))) {
     const used = u.used_leave_days || 0, total = u.annual_leave_days || 12;
     const rem = total - used, pct = Math.min(Math.round((used / total) * 100), 100);
-    const holidayCards = isLecturer(u.role)
-      ? state.holidays.filter(h => h.year === u.leave_year_start).map(h => `
+    const holidayCards = u.is_lecturer
+      ? state.holidays.filter(h => h.year === u.leave_year_start && h.type === 'summer').map(h => `
         <div class="stat-card purple">
-          <div class="stat-icon">${h.type === 'summer' ? '⛱️' : '🎆'}</div>
+          <div class="stat-icon">⛱️</div>
           <div class="stat-value" style="font-size:0.85rem;padding-top:4px">${esc(h.from_date)} → ${esc(h.to_date)}</div>
-          <div class="stat-label">${HOLIDAY_LABELS[h.type] || esc(h.type)} · ${esc(h.year_label)}</div>
+          <div class="stat-label">${esc(holidayLabel(h.type))} · ${esc(h.year_label)}${u.summer_comp_days ? ` · đã đăng ký bù ${fmtDays(u.summer_comp_days)} ngày` : ''}</div>
         </div>`).join('') : '';
     statsEl.innerHTML = `
       <div class="stat-card green"><div class="stat-icon">📅</div><div class="stat-value">${total}</div>
@@ -1521,7 +1555,7 @@ async function loadHRStats() {
 function statusLabel(s, compact) { const l = STATUS_LABELS[s]; return l ? l[compact ? 0 : 1] : s; }
 function daysText(r) {
   const half = r.half_day === 'morning' ? ' (sáng)' : r.half_day === 'afternoon' ? ' (chiều)' : '';
-  return fmtDays(r.days) + half;
+  return fmtDays(r.days) + half + (r.leave_type === 'summer_comp' ? ' · bù hè' : '');
 }
 
 function renderRequestsTable(requests, container, opts = {}) {
@@ -1596,29 +1630,22 @@ function openCreateModal() {
   $('lecturer-holiday-warn').style.display = 'none';
   $('submit-btn').disabled = false;
   setRadio('half_day', 'none');
-  fillUnitSelect();
+  setRadio('leave_type', 'annual');
+  $('req-type-group').style.display = u.is_lecturer ? '' : 'none';
+  onLeaveTypeChange(true);
   const t = todayISO();
   $('req-from').min = t; $('req-to').min = t;
   onHalfDayChange();
   openModal('modal-create');
 }
 
-function fillUnitSelect() {
-  const units = state.user.units || [];
-  const grp = $('req-unit-group'), sel = $('req-unit');
-  if (units.length <= 1) { grp.style.display = 'none'; sel.innerHTML = ''; return; }
-  const sorted = units.slice().sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
-  sel.innerHTML = sorted.map(x => `<option value="${esc(x.unit)}">${esc(x.unit)}${x.primary ? ' (đơn vị chính)' : ' (kiêm nhiệm)'}</option>`).join('');
-  grp.style.display = '';
-  onUnitChange();
-}
-
-function onUnitChange() {
-  const unit = $('req-unit').value;
-  const headed = (state.user.headed_units || []).includes(unit);
-  $('req-unit-hint').textContent = headed
-    ? 'Bạn là trưởng đơn vị này: đơn tự duyệt và chuyển Nhân sự xác nhận.'
-    : 'Đơn sẽ do trưởng đơn vị này phê duyệt.';
+function onLeaveTypeChange(silent) {
+  const comp = getRadio('leave_type') === 'summer_comp';
+  const ly = state.user.leave_year_start || leaveYearOf();
+  $('req-type-hint').textContent = comp
+    ? `Nghỉ bù cho thời gian làm nhiệm vụ trong kỳ nghỉ hè: đăng ký trong tháng 6/${ly + 1}, ngoài thời gian nghỉ hè. Không trừ phép năm.`
+    : 'Nghỉ phép năm: trừ vào số ngày phép của năm học.';
+  if (!silent) calcDays();
 }
 
 function onHalfDayChange() {
@@ -1652,14 +1679,21 @@ function calcDays() {
   if (leaveYearOf(t) !== ly) return set(`Đơn không được vượt qua ngày 30/06/${ly + 1} — vui lòng tách thành 2 đơn`, 'var(--red)', false);
   yh.textContent = `Thuộc năm học ${leaveYearLabel(ly)} (01/07/${ly} – 30/06/${ly + 1})`;
 
-  if (isLecturer(state.user.role)) {
-    const hit = state.holidays.find(h => {
-      const hF = parseDate(h.from_date), hT = parseDate(h.to_date);
-      return hF && hT && f <= hT && t >= hF;
-    });
+  const comp = state.user.is_lecturer && getRadio('leave_type') === 'summer_comp';
+  const summerHit = state.holidays.find(h => {
+    if (isPublicHoliday(h.type)) return false;
+    const hF = parseDate(h.from_date), hT = parseDate(h.to_date);
+    return hF && hT && f <= hT && t >= hF;
+  });
+  if (comp) {
+    if (f.getMonth() !== 5 || t.getMonth() !== 5 || f.getFullYear() !== ly + 1)
+      return set(`Nghỉ bù hè chỉ đăng ký trong tháng 6/${ly + 1}`, 'var(--red)', false);
+    if (summerHit) return set('Ngày nghỉ bù phải nằm ngoài thời gian nghỉ hè', 'var(--red)', false);
+  } else if (state.user.is_lecturer) {
+    const hit = summerHit;
     if (hit) {
       $('lecturer-holiday-warn').style.display = 'block';
-      $('lecturer-holiday-warn-text').textContent = `Khoảng thời gian này nằm trong kỳ ${hit.type === 'summer' ? 'nghỉ hè' : 'nghỉ Tết'} (${hit.from_date} → ${hit.to_date}). Giảng viên không cần tạo đơn xin nghỉ phép trong kỳ nghỉ chính thức này.`;
+      $('lecturer-holiday-warn-text').textContent = `Khoảng thời gian này nằm trong kỳ ${hit.type === 'summer' ? 'nghỉ hè' : 'nghỉ Tết'} (${hit.from_date} → ${hit.to_date}). Giảng viên không cần tạo đơn xin nghỉ phép trong kỳ nghỉ chính thức này. Nếu được phân công làm việc trong kỳ nghỉ hè, chọn "Nghỉ bù hè" để đăng ký ngày nghỉ bù.`;
       return set('Không thể tạo đơn — đây là kỳ nghỉ chính thức', 'var(--lilac)', false);
     }
   }
@@ -1667,13 +1701,15 @@ function calcDays() {
   let days;
   if (halfDay !== 'none') {
     if (f.getDay() === 0 || f.getDay() === 6) return set('Không thể nghỉ nửa ngày vào cuối tuần', 'var(--red)', false);
+    if (publicHolidaySet()[`${f.getFullYear()}-${f.getMonth() + 1}-${f.getDate()}`]) return set('Ngày này là ngày nghỉ lễ, Tết — không cần tạo đơn', 'var(--red)', false);
     days = 0.5;
   } else {
     days = calcWorkingDays(f, t);
   }
-  if (days <= 0) return set('Không có ngày làm việc (cuối tuần không tính)', 'var(--red)', false);
+  if (days <= 0) return set('Không có ngày làm việc (cuối tuần, ngày lễ không tính)', 'var(--red)', false);
 
   const halfLabel = halfDay === 'morning' ? ' (buổi sáng)' : halfDay === 'afternoon' ? ' (buổi chiều)' : '';
+  if (comp) return set(`${fmtDays(days)} ngày nghỉ bù hè${halfLabel} · không trừ phép năm`, 'var(--accent)', true);
   const u = state.user;
   if (ly !== u.leave_year_start) return set(`${fmtDays(days)} ngày${halfLabel} · hệ thống sẽ kiểm tra phép năm học ${leaveYearLabel(ly)} khi gửi`, 'var(--accent)', true);
 
@@ -1696,7 +1732,7 @@ async function submitLeaveRequest() {
 
   btn.disabled = true; btn.textContent = '⏳ Đang gửi...';
   const payload = { from_date: isoToVN(from), to_date: isoToVN(to), reason, attachment, half_day: halfDay };
-  if ($('req-unit-group').style.display !== 'none' && $('req-unit').value) payload.unit_name = $('req-unit').value;
+  if (state.user.is_lecturer && getRadio('leave_type') === 'summer_comp') payload.leave_type = 'summer_comp';
   const res = await apiCall('leave-request', payload);
   btn.disabled = false; btn.textContent = '📤 Gửi đơn';
 
@@ -2011,7 +2047,7 @@ async function loadHolidaySettings() {
     holidayCache[h.id] = h;
     html += `<tr>
       <td data-label="Năm học"><strong>${esc(h.year_label)}</strong></td>
-      <td data-label="Loại"><span class="holiday-type-badge holiday-type-${esc(h.type)}">${HOLIDAY_LABELS[h.type] || esc(h.type)}</span></td>
+      <td data-label="Loại"><span class="holiday-type-badge holiday-type-${isPublicHoliday(h.type) ? 'le' : esc(h.type)}">${esc(holidayLabel(h.type))}</span></td>
       <td data-label="Từ ngày" style="color:var(--sky)">${esc(h.from_date)}</td>
       <td data-label="Đến ngày" style="color:var(--sky)">${esc(h.to_date)}</td>
       <td data-label="Ghi chú" class="td-muted">${esc(h.note || '—')}</td>
@@ -2036,7 +2072,7 @@ function openHolidayModal(id) {
   $('h-to').value = h ? vnToISO(h.to_date) : '';
   $('h-note').value = h ? h.note : '';
   hideError('holiday-error');
-  $('holiday-modal-title').textContent = h ? '✏️ Sửa kỳ nghỉ Giảng viên' : '⛱️ Thêm kỳ nghỉ Giảng viên';
+  $('holiday-modal-title').textContent = h ? '✏️ Sửa kỳ nghỉ / ngày lễ' : '⛱️ Thêm kỳ nghỉ / ngày lễ';
   updateHolidayHint();
   openModal('modal-holiday');
 }
@@ -2064,7 +2100,7 @@ async function submitHoliday() {
 
 async function deleteHoliday(id) {
   const h = holidayCache[id];
-  if (!h || !confirm(`Xóa kỳ ${h.type === 'summer' ? 'nghỉ hè' : 'nghỉ Tết'} năm học ${h.year_label}?`)) return;
+  if (!h || !confirm(`Xóa "${holidayLabel(h.type)}" năm học ${h.year_label}?`)) return;
   const res = await apiCall('delete-holiday', { year: h.year, type: h.type });
   if (!res.success) return showToast('❌ ' + res.message, 'error');
   showToast('🗑️ Đã xóa kỳ nghỉ', 'info');
