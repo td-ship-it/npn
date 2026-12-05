@@ -10,31 +10,38 @@ const CONFIG = {
   SPREADSHEET_ID: '1hRx_unC2Hx5Afg1ZoE5FUoQhbXwjSTWA6I-0ekS25dc',
   // Địa chỉ giao diện trên Cloudflare Pages (dùng cho link trong email) — SỬA THÀNH ĐỊA CHỈ THẬT
   APP_URL: 'https://npn.truongduoc.workers.dev/',
-  VERSION: 'HRM_V320',
+  VERSION: 'HRM_V340',
 
   SHEETS: {
     EMPLOYEES:        'EMPLOYEES',
     LEAVE_REQUESTS:   'LEAVE_REQUESTS',
     LOGS:             'LOGS',
-    HOLIDAY_SETTINGS: 'HOLIDAY_SETTINGS'
+    HOLIDAY_SETTINGS: 'HOLIDAY_SETTINGS',
+    UNITS:            'UNITS',
+    ASSIGNMENTS:      'ASSIGNMENTS'
   },
   HEADERS: {
     EMPLOYEES:        ['cccd','name','department','role','email','start_date'],
     LEAVE_REQUESTS:   ['id','employee_id','employee_name','department','from_date','to_date','days',
                        'reason','status','approver_id','approver_note','hr_confirm','hr_note',
-                       'created_at','updated_at','attachment','history','half_day','return_info'],
+                       'created_at','updated_at','attachment','history','half_day','return_info','leave_type'],
     LOGS:             ['timestamp','action','user_id','detail'],
-    HOLIDAY_SETTINGS: ['year','type','from_date','to_date','note','created_by','created_at']
+    HOLIDAY_SETTINGS: ['year','type','from_date','to_date','note','created_by','created_at'],
+    UNITS:            ['unit_name','loai','head_cccd','head_name','ghi_chu'],
+    ASSIGNMENTS:      ['cccd','ho_ten','unit_name','vai_tro','la_chinh','ghi_chu']
   },
   HEADER_COLORS: {
-    EMPLOYEES: '#1A3260', LEAVE_REQUESTS: '#34A853', LOGS: '#EA4335', HOLIDAY_SETTINGS: '#F39C12'
+    EMPLOYEES: '#1A3260', LEAVE_REQUESTS: '#34A853', LOGS: '#EA4335', HOLIDAY_SETTINGS: '#F39C12',
+    UNITS: '#5B2A86', ASSIGNMENTS: '#5B2A86'
   },
   // Cột (tính từ 1) luôn định dạng văn bản: giữ số 0 đầu CCCD, tránh Sheet tự đổi ngày
   TEXT_COLUMNS: {
     EMPLOYEES:        [1, 6],               // cccd, start_date
     LEAVE_REQUESTS:   [1, 2, 5, 6, 10, 12], // id, employee_id, from_date, to_date, approver_id, hr_confirm
     LOGS:             [3],                  // user_id
-    HOLIDAY_SETTINGS: [3, 4, 6]             // from_date, to_date, created_by
+    HOLIDAY_SETTINGS: [3, 4, 6],            // from_date, to_date, created_by
+    UNITS:            [3],                  // head_cccd
+    ASSIGNMENTS:      [1]                   // cccd
   },
 
   ANNUAL_LEAVE_DEFAULT:   12,
@@ -60,15 +67,21 @@ const CONFIG = {
     RETURN_REJECTED:  'return_rejected'
   },
   PARTIAL_SUFFIX: '_partial_returned',
-  HOLIDAY_TYPES: ['summer', 'tet']
+  // summer: nghỉ hè giảng viên (chặn tạo đơn phép năm). tet: nghỉ Tết riêng GV (đã bỏ từ 01/12/2026, giữ để đọc dữ liệu cũ).
+  // le_*: ngày nghỉ lễ, Tết chung cho mọi người — không tính vào số ngày nghỉ phép.
+  HOLIDAY_TYPES: ['summer', 'tet', 'le_tet_duong_lich', 'le_tet_nguyen_dan', 'le_gio_to', 'le_30_4',
+                  'le_quoc_khanh', 'le_van_hoa', 'le_thuong_binh', 'le_khac'],
+  LEAVE_TYPES: { ANNUAL: 'annual', SUMMER_COMP: 'summer_comp' }
 };
 
 // Chỉ số cột (0-based)
 const LR = { ID:0, EMP_ID:1, EMP_NAME:2, DEPT:3, FROM:4, TO:5, DAYS:6, REASON:7, STATUS:8,
              APPROVER_ID:9, APPROVER_NOTE:10, HR_ID:11, HR_NOTE:12, CREATED:13, UPDATED:14,
-             ATTACH:15, HISTORY:16, HALF_DAY:17, RETURN_INFO:18 };
+             ATTACH:15, HISTORY:16, HALF_DAY:17, RETURN_INFO:18, TYPE:19 };
 const EC = { CCCD:0, NAME:1, DEPT:2, ROLE:3, EMAIL:4, START:5 };
 const HC = { YEAR:0, TYPE:1, FROM:2, TO:3, NOTE:4, BY:5, AT:6 };
+const UN = { NAME:0, TYPE:1, HEAD:2, HEAD_NAME:3, NOTE:4 };          // sheet UNITS
+const AS = { CCCD:0, NAME:1, UNIT:2, ROLE:3, PRIMARY:4, NOTE:5 };     // sheet ASSIGNMENTS
 
 // ============================================================
 // VAI TRÒ & TRẠNG THÁI
@@ -155,9 +168,26 @@ function isoOf_(v)   { return v instanceof Date ? v.toISOString() : String(v || 
 
 function today_() { var n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); }
 
+function isPublicHolidayType_(t) { return String(t || '').indexOf('le_') === 0; }
+function dayKey_(d) { return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+
+/** Tập các ngày nghỉ lễ, Tết chung (HOLIDAY_SETTINGS loại le_*) */
+function publicHolidaySet_() {
+  var set = {}, list = getHolidaySettings('all');
+  list.forEach(function (h) {
+    if (!isPublicHolidayType_(h.type)) return;
+    var f = toDate(h.from_date), t = toDate(h.to_date);
+    if (!f || !t) return;
+    for (var d = new Date(f); d <= t; d.setDate(d.getDate() + 1)) set[dayKey_(d)] = h;
+  });
+  return set;
+}
+
+/** Số ngày làm việc: bỏ thứ 7, chủ nhật và ngày nghỉ lễ, Tết chung */
 function calcWorkDays(start, end) {
+  var ph = publicHolidaySet_();
   var c = 0, d = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-  while (d <= end) { var w = d.getDay(); if (w !== 0 && w !== 6) c++; d.setDate(d.getDate() + 1); }
+  while (d <= end) { var w = d.getDay(); if (w !== 0 && w !== 6 && !ph[dayKey_(d)]) c++; d.setDate(d.getDate() + 1); }
   return c;
 }
 
@@ -196,7 +226,8 @@ function calcSeniorityYears(startDate) {
 
 function calcAnnualLeaveDays(startDate) {
   if (!toDate(startDate)) return CONFIG.ANNUAL_LEAVE_DEFAULT;
-  return Math.min(12 + Math.floor(calcSeniorityYears(startDate) / 5), 18);
+  // 12 ngày + 1 ngày cho mỗi đủ 5 năm (Quy chế ĐHYD, khoản 8 Điều 62). Không có mức trần.
+  return 12 + Math.floor(calcSeniorityYears(startDate) / 5);
 }
 
 // ============================================================
@@ -251,6 +282,299 @@ function logActivity(action, userId, detail) {
   } catch (_) {}
 }
 
+
+// ============================================================
+// PHÂN ĐỊNH ĐƠN VỊ (sheet UNITS + ASSIGNMENTS)
+// Chỉ bật khi hai sheet này có dữ liệu. Nếu không có → chạy logic cũ (EMPLOYEES.department/role).
+// Đơn được lưu ở cột department = tên đơn vị đứng tên đơn.
+// ============================================================
+
+function unitsEnabled_() {
+  return rows_(CONFIG.SHEETS.UNITS).length > 1 && rows_(CONFIG.SHEETS.ASSIGNMENTS).length > 1;
+}
+
+function unitRows_() {
+  var d = rows_(CONFIG.SHEETS.UNITS), out = [];
+  for (var i = 1; i < d.length; i++) {
+    var name = String(d[i][UN.NAME] || '').trim();
+    if (!name) continue;
+    out.push({ name: name, type: String(d[i][UN.TYPE] || '').trim(), head: normalizeCCCD(d[i][UN.HEAD]) });
+  }
+  return out;
+}
+
+function unitHead_(unit) {
+  var u = unitRows_().filter(function (x) { return x.name === String(unit || '').trim(); })[0];
+  return u ? u.head : '';
+}
+
+/** Danh sách phân công của một người: [{unit, role, primary}] */
+function assignmentsOf_(cccd) {
+  var d = rows_(CONFIG.SHEETS.ASSIGNMENTS), norm = normalizeCCCD(cccd), out = [];
+  for (var i = 1; i < d.length; i++) {
+    if (normalizeCCCD(d[i][AS.CCCD]) !== norm) continue;
+    var unit = String(d[i][AS.UNIT] || '').trim();
+    if (!unit) continue;
+    out.push({ unit: unit, role: String(d[i][AS.ROLE] || '').trim(),
+               primary: String(d[i][AS.PRIMARY] || '').trim().toLowerCase() === 'có' });
+  }
+  return out;
+}
+
+function primaryUnitOf_(cccd, fallback) {
+  var a = assignmentsOf_(cccd).filter(function (x) { return x.primary; })[0];
+  return a ? a.unit : fallback;
+}
+
+/** Các đơn vị mà người này là trưởng */
+function headedUnits_(cccd) {
+  var norm = normalizeCCCD(cccd);
+  return unitRows_().filter(function (u) { return u.head && u.head === norm; }).map(function (u) { return u.name; });
+}
+
+/**
+ * Giảng viên (theo người, không theo đơn vị): cột role cũ là giảng viên, HOẶC trong ASSIGNMENTS
+ * có dòng vai_tro "giảng viên", HOẶC là trưởng một bộ môn. Trưởng phòng chỉ là GV khi có dòng "giảng viên".
+ */
+function isLecturerEmp_(emp) {
+  if (!unitsEnabled_()) return isLecturer(emp.role);
+  var norm = normalizeCCCD(emp.cccd);
+  // Trưởng bộ môn (theo UNITS) luôn là giảng viên
+  var bmHead = unitRows_().some(function (u) { return u.head === norm && u.type.toLowerCase() === 'bộ môn'; });
+  if (bmHead) return true;
+  return assignmentsOf_(norm).some(function (a) { return a.role.toLowerCase() === 'giảng viên'; });
+}
+
+/**
+ * Khi đã phân định đơn vị: cột role của EMPLOYEES chỉ còn quyền hệ thống (employee / hr / admin).
+ * Giảng viên ghi ở ASSIGNMENTS.vai_tro, trưởng đơn vị ghi ở UNITS.head_cccd.
+ */
+function splitRole_(role) {
+  if (role === CONFIG.ROLES.HR || role === CONFIG.ROLES.ADMIN) return { sysRole: role, vaiTro: null };
+  return { sysRole: CONFIG.ROLES.EMPLOYEE, vaiTro: isLecturer(role) ? 'giảng viên' : 'nhân viên' };
+}
+
+function unitExists_(name) {
+  return unitRows_().some(function (u) { return u.name === String(name || '').trim(); });
+}
+
+/** Cập nhật các dòng ASSIGNMENTS / UNITS khi đổi CCCD, tên, đơn vị chính, vai trò. Gọi trong khóa ghi. */
+function syncUnitData_(cccd, opts) {
+  var newCCCD = opts.newCCCD || '', name = opts.name || '', primaryUnit = opts.primaryUnit || '', vaiTro = opts.vaiTro || '';
+  var a = rows_(CONFIG.SHEETS.ASSIGNMENTS);
+  for (var i = 1; i < a.length; i++) {
+    if (normalizeCCCD(a[i][AS.CCCD]) !== cccd) continue;
+    var cells = {};
+    if (newCCCD) cells[AS.CCCD + 1] = newCCCD;
+    if (name)    cells[AS.NAME + 1] = name;
+    var isPrimary = String(a[i][AS.PRIMARY] || '').trim().toLowerCase() === 'có';
+    if (isPrimary && primaryUnit) cells[AS.UNIT + 1] = primaryUnit;
+    if (isPrimary && vaiTro)      cells[AS.ROLE + 1] = vaiTro;
+    if (Object.keys(cells).length) setCells_(CONFIG.SHEETS.ASSIGNMENTS, i + 1, cells);
+  }
+  var u = rows_(CONFIG.SHEETS.UNITS);
+  for (var j = 1; j < u.length; j++) {
+    if (normalizeCCCD(u[j][UN.HEAD]) !== cccd) continue;
+    var c2 = {};
+    if (newCCCD) c2[UN.HEAD + 1] = newCCCD;
+    if (name)    c2[UN.HEAD_NAME + 1] = name;
+    if (Object.keys(c2).length) setCells_(CONFIG.SHEETS.UNITS, j + 1, c2);
+  }
+}
+
+/** Ai được vào luồng phê duyệt: HR, hoặc trưởng của ít nhất một đơn vị */
+function canApproveEmp_(emp) {
+  if (!unitsEnabled_()) return canApprove(emp.role);
+  return isHR(emp.role) || headedUnits_(emp.cccd).length > 0;
+}
+
+/** Thông tin liên hệ (tên, email) của một CCCD trong EMPLOYEES */
+function personOf_(cccd) {
+  var norm = normalizeCCCD(cccd), d = rows_(CONFIG.SHEETS.EMPLOYEES);
+  for (var i = 1; i < d.length; i++) {
+    if (normalizeCCCD(d[i][EC.CCCD]) !== norm) continue;
+    var email = String(d[i][EC.EMAIL] || '').trim();
+    if (email) return { cccd: norm, name: String(d[i][EC.NAME] || ''), email: email };
+  }
+  return null;
+}
+
+/** Thông báo cho các đơn vị kiêm nhiệm (không có quyền duyệt) sau khi đơn đã được duyệt */
+function notifySecondaryUnits_(cccd, empName, mainUnit, reqId, fromDate, toDate, days) {
+  if (!unitsEnabled_()) return;
+  assignmentsOf_(cccd).forEach(function (a) {
+    if (a.primary || a.unit === mainUnit) return;
+    var head = unitHead_(a.unit);
+    if (!head || head === normalizeCCCD(cccd)) return;   // không tự thông báo cho chính mình
+    var p = personOf_(head);
+    if (!p) return;
+    sendNotification(p.email, '[Thông báo kiêm nhiệm] Nghỉ phép của ' + empName,
+      buildEmailHTML('Nhân viên kiêm nhiệm đơn vị bạn đã được duyệt nghỉ phép',
+        [['VC-NLĐ', empName], ['Đơn vị chính', mainUnit], ['Mã đơn', reqId],
+         ['Từ ngày', fromDate], ['Đến ngày', toDate], ['Số ngày', days + ' ngày']],
+        'Đây là thông báo để bạn bố trí công việc. Không cần phê duyệt. ' + loginLink_()));
+  });
+}
+
+/** Chạy một lần từ trình soạn Apps Script trước khi bật phân định đơn vị: sao lưu các sheet dữ liệu */
+function backupSheetsForMigration_() {
+  var stamp = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyyMMdd_HHmm');
+  [CONFIG.SHEETS.EMPLOYEES, CONFIG.SHEETS.LEAVE_REQUESTS].forEach(function (name) {
+    var sh = sheet_(name);
+    if (!sh) return;
+    var copy = sh.copyTo(ss_());
+    copy.setName('BK_' + stamp + '_' + name);
+  });
+  return ok_({ message: 'Đã sao lưu EMPLOYEES và LEAVE_REQUESTS (BK_' + stamp + ')' });
+}
+
+/** Bản chạy được từ trình soạn Apps Script (hàm có dấu _ ở cuối bị ẩn khỏi danh sách Chạy). Xóa sau khi dùng xong. */
+function chayMigration1_SaoLuu() { var r = backupSheetsForMigration_(); Logger.log(JSON.stringify(r)); return r; }
+function chayMigration2_SuaCCCDDon() { var r = fixLeaveRequestCCCD_(); Logger.log(JSON.stringify(r)); return r; }
+function chayMigration4_GonVaiTro() { var r = gonVaiTroEmployees_(); Logger.log(JSON.stringify(r)); return r; }
+/** HR/chủ sheet chạy sau mỗi lần sửa sheet để tìm lỗi dữ liệu */
+function kiemTraDuLieu() { var r = kiemTraDuLieu_(); Logger.log(JSON.stringify(r, null, 2)); return r; }
+
+/**
+ * Kiểm tra tính nhất quán giữa EMPLOYEES, UNITS, ASSIGNMENTS.
+ * Trả về { ok, issues: [{ muc, chi_tiet }] }
+ */
+function kiemTraDuLieu_() {
+  var issues = [];
+  function add(muc, ct) { issues.push({ muc: muc, chi_tiet: ct }); }
+  var emp = rows_(CONFIG.SHEETS.EMPLOYEES), seen = {}, empSet = {};
+  for (var i = 1; i < emp.length; i++) {
+    var raw = String(emp[i][EC.CCCD] || '').replace(/\D/g, '');
+    if (!raw) continue;
+    var c = normalizeCCCD(raw), nm = String(emp[i][EC.NAME] || '');
+    if (raw.length !== 12) add('EMPLOYEES: CCCD không đủ 12 số', 'Dòng ' + (i + 1) + ': ' + raw + ' (' + nm + ')');
+    if (seen[c]) add('EMPLOYEES: một người nhiều dòng', 'Dòng ' + (i + 1) + ' trùng dòng ' + seen[c] + ': ' + nm);
+    else seen[c] = i + 1;
+    empSet[c] = nm;
+    var role = String(emp[i][EC.ROLE] || '').trim();
+    if (unitsEnabled_() && ['employee', 'hr', 'admin'].indexOf(role) === -1) {
+      add('EMPLOYEES: role cũ (nên là employee/hr/admin)', 'Dòng ' + (i + 1) + ': ' + nm + ' = ' + role);
+    }
+  }
+  if (!unitsEnabled_()) {
+    add('Chưa bật phân định đơn vị', 'Sheet UNITS hoặc ASSIGNMENTS đang trống');
+    return { ok: issues.length === 0, issues: issues };
+  }
+  var units = unitRows_(), unitSet = {};
+  units.forEach(function (u) {
+    unitSet[u.name] = u;
+    if (!u.head) add('UNITS: đơn vị chưa có trưởng', u.name);
+    else if (!empSet[u.head]) add('UNITS: trưởng đơn vị không có trong EMPLOYEES', u.name + ' → ' + u.head);
+  });
+  var a = rows_(CONFIG.SHEETS.ASSIGNMENTS), primary = {}, pair = {}, hasAssign = {};
+  for (var k = 1; k < a.length; k++) {
+    var cc = normalizeCCCD(a[k][AS.CCCD]);
+    if (!cc) continue;
+    var unit = String(a[k][AS.UNIT] || '').trim(), who = String(a[k][AS.NAME] || cc);
+    var vt = String(a[k][AS.ROLE] || '').trim().toLowerCase();
+    hasAssign[cc] = true;
+    if (!empSet[cc]) add('ASSIGNMENTS: CCCD không có trong EMPLOYEES', 'Dòng ' + (k + 1) + ': ' + who + ' (' + cc + ')');
+    if (!unitSet[unit]) add('ASSIGNMENTS: tên đơn vị không khớp UNITS', 'Dòng ' + (k + 1) + ': ' + who + ' → "' + unit + '"');
+    if (['giảng viên', 'nhân viên'].indexOf(vt) === -1) add('ASSIGNMENTS: vai_tro nên là "giảng viên" hoặc "nhân viên"', 'Dòng ' + (k + 1) + ': ' + who + ' = ' + vt);
+    if (pair[cc + '|' + unit]) add('ASSIGNMENTS: trùng người và đơn vị', 'Dòng ' + (k + 1) + ': ' + who + ' / ' + unit);
+    pair[cc + '|' + unit] = true;
+    if (String(a[k][AS.PRIMARY] || '').trim().toLowerCase() === 'có') primary[cc] = (primary[cc] || 0) + 1;
+  }
+  Object.keys(empSet).forEach(function (c) {
+    if (!hasAssign[c]) add('Chưa có phân công (không tạo được đơn)', empSet[c] + ' (' + c + ')');
+    else if (primary[c] !== 1) add('Số đơn vị chính khác 1', empSet[c] + ' (' + c + '): ' + (primary[c] || 0));
+  });
+  units.forEach(function (u) {
+    if (u.head && !pair[u.head + '|' + u.name]) add('Trưởng đơn vị chưa có dòng phân công ở đơn vị mình', u.name + ' → ' + (empSet[u.head] || u.head));
+  });
+  return { ok: issues.length === 0, issues: issues };
+}
+
+/**
+ * Chạy SAU KHI đã triển khai bản v5: gộp EMPLOYEES về một dòng mỗi người, role chỉ còn employee/hr/admin,
+ * department = đơn vị chính. Có sao lưu trước. Dừng nếu còn người chưa có phân công.
+ */
+function gonVaiTroEmployees_() {
+  if (!unitsEnabled_()) return fail_('Chưa có dữ liệu UNITS/ASSIGNMENTS');
+  var data = rows_(CONFIG.SHEETS.EMPLOYEES), missing = [];
+  for (var i = 1; i < data.length; i++) {
+    var c = normalizeCCCD(data[i][EC.CCCD]);
+    if (c && !assignmentsOf_(c).some(function (x) { return x.primary; })) missing.push(data[i][EC.NAME] + ' (' + c + ')');
+  }
+  if (missing.length) return fail_('Còn người chưa có đơn vị chính trong ASSIGNMENTS: ' + missing.join(', '));
+
+  backupSheetsForMigration_();
+  return withLock_(function () {
+    invalidate_(CONFIG.SHEETS.EMPLOYEES);
+    var sh = sheet_(CONFIG.SHEETS.EMPLOYEES), rows = rows_(CONFIG.SHEETS.EMPLOYEES);
+    var keep = {}, toDelete = [], roleChanged = 0;
+    for (var r = 1; r < rows.length; r++) {
+      var cc = normalizeCCCD(rows[r][EC.CCCD]);
+      if (!cc) continue;
+      if (keep[cc]) { toDelete.push(r + 1); continue; }
+      keep[cc] = true;
+      var cells = {}, role = String(rows[r][EC.ROLE] || '').trim();
+      var sysRole = (role === 'hr' || role === 'admin') ? role : 'employee';
+      if (sysRole !== role) { cells[EC.ROLE + 1] = sysRole; roleChanged++; }
+      cells[EC.CCCD + 1] = cc;
+      cells[EC.DEPT + 1] = primaryUnitOf_(cc, String(rows[r][EC.DEPT] || ''));
+      setCells_(CONFIG.SHEETS.EMPLOYEES, r + 1, cells);
+    }
+    for (var d = toDelete.length - 1; d >= 0; d--) sh.deleteRow(toDelete[d]);
+    invalidate_(CONFIG.SHEETS.EMPLOYEES);
+    logActivity('MIGRATE_ROLES', 'system', 'roleChanged=' + roleChanged + ' rowsRemoved=' + toDelete.length);
+    return ok_({ message: 'Đã gộp EMPLOYEES', role_changed: roleChanged, rows_removed: toDelete.length });
+  });
+}
+
+function chayMigration3_NgayLe2026_2027() { var r = seedPublicHolidays_(); Logger.log(JSON.stringify(r)); return r; }
+
+/**
+ * Thêm ngày nghỉ lễ, Tết chung năm học 2026-2027 (bỏ qua loại đã có). HR đối chiếu với thông báo của ĐHYD.
+ * Tết Nguyên đán theo Thông báo 11483/TB-BNV ngày 09/10/2026. Các ngày khác tính theo lịch:
+ * 01/01/2027 (thứ sáu); Giỗ Tổ 10/3 âm lịch = 16/04/2027; 30/4 thứ sáu, 1/5 thứ bảy nên nghỉ bù thứ hai 03/05/2027.
+ */
+function seedPublicHolidays_() {
+  var y = 2026, now = new Date().toISOString(), added = [], skipped = [];
+  var list = [
+    ['le_tet_duong_lich', '01/01/2027', '01/01/2027', 'Tết Dương lịch'],
+    ['le_tet_nguyen_dan', '04/02/2027', '10/02/2027', 'Tết Nguyên đán Đinh Mùi (TB 11483/TB-BNV)'],
+    ['le_gio_to',         '16/04/2027', '16/04/2027', 'Giỗ Tổ Hùng Vương (10/3 âm lịch)'],
+    ['le_30_4',           '30/04/2027', '03/05/2027', '30/4 và 1/5 (1/5 thứ bảy, nghỉ bù thứ hai 03/05)']
+  ];
+  ensureSheet_(CONFIG.SHEETS.HOLIDAY_SETTINGS);
+  var rows = rows_(CONFIG.SHEETS.HOLIDAY_SETTINGS);
+  list.forEach(function (h) {
+    var exists = rows.some(function (r) { return parseInt(r[HC.YEAR], 10) === y && String(r[HC.TYPE]) === h[0]; });
+    if (exists) { skipped.push(h[0]); return; }
+    appendRow_(CONFIG.SHEETS.HOLIDAY_SETTINGS, [y, h[0], h[1], h[2], h[3], 'system', now]);
+    added.push(h[0]);
+  });
+  invalidate_(CONFIG.SHEETS.HOLIDAY_SETTINGS);
+  return ok_({ added: added, skipped: skipped });
+}
+
+/**
+ * Chạy một lần từ trình soạn: sửa employee_id của đơn cũ bị mất số 0 đầu (lưu dạng số).
+ * Chỉ sửa khi CCCD 11 số thêm số 0 khớp đúng một nhân viên trong EMPLOYEES.
+ */
+function fixLeaveRequestCCCD_() {
+  var emp = rows_(CONFIG.SHEETS.EMPLOYEES), known = {};
+  for (var i = 1; i < emp.length; i++) { var c = normalizeCCCD(emp[i][EC.CCCD]); if (c) known[c] = 1; }
+  var sh = sheet_(CONFIG.SHEETS.LEAVE_REQUESTS), data = rows_(CONFIG.SHEETS.LEAVE_REQUESTS), fixed = 0, skipped = [];
+  for (var r = 1; r < data.length; r++) {
+    var raw = String(data[r][LR.EMP_ID] || '').replace(/\D/g, '');
+    if (!raw || raw.length === 12) continue;
+    var padded = normalizeCCCD(raw);
+    if (known[padded]) {
+      sh.getRange(r + 1, LR.EMP_ID + 1).setNumberFormat('@').setValue(padded);
+      fixed++;
+    } else skipped.push(data[r][LR.ID]);
+  }
+  invalidate_(CONFIG.SHEETS.LEAVE_REQUESTS);
+  return ok_({ fixed: fixed, skipped: skipped });
+}
+
 // ============================================================
 // NHÂN VIÊN
 // ============================================================
@@ -293,7 +617,12 @@ function leaveUsageMap_(startYear) {
     var cccd = normalizeCCCD(data[i][LR.EMP_ID]);
     var st   = String(data[i][LR.STATUS] || '');
     var days = parseFloat(data[i][LR.DAYS]) || 0;
-    var u = map[cccd] || (map[cccd] = { used: 0, pending: 0 });
+    var u = map[cccd] || (map[cccd] = { used: 0, pending: 0, comp: 0 });
+    if (String(data[i][LR.TYPE] || '') === CONFIG.LEAVE_TYPES.SUMMER_COMP) {
+      // Nghỉ bù hè: không trừ phép năm, chỉ đếm để giới hạn
+      if (isUsedStatus(st) || isReservedStatus(st)) u.comp += days;
+      continue;
+    }
     if (isUsedStatus(st))          u.used    += days;
     else if (isReservedStatus(st)) u.pending += days;
   }
@@ -303,13 +632,14 @@ function leaveUsageMap_(startYear) {
 function withLeave_(e, usage, startYear) {
   var range  = leaveYearRange(startYear);
   var annual = calcAnnualLeaveDays(e.start_date);
-  var u      = usage[e.cccd] || { used: 0, pending: 0 };
+  var u      = usage[e.cccd] || { used: 0, pending: 0, comp: 0 };
   var used   = roundHalf_(u.used);
   return Object.assign({}, e, {
     annual_leave_days:    annual,
     used_leave_days:      used,
     pending_leave_days:   roundHalf_(u.pending),
     remaining_leave_days: annual - used,
+    summer_comp_days:     roundHalf_(u.comp || 0),
     seniority_years:      calcSeniorityYears(e.start_date),
     leave_year_start:     startYear,
     leave_year:           range.label,
@@ -336,7 +666,12 @@ function sanitizeEmp(e) {
     pending_leave_days: e.pending_leave_days, remaining_leave_days: e.remaining_leave_days,
     leave_year_start: e.leave_year_start, leave_year: e.leave_year,
     leave_year_from: e.leave_year_from, leave_year_to: e.leave_year_to,
-    is_lecturer: isLecturer(e.role), is_manager: isManager(e.role), is_hr: isHR(e.role), is_admin: isAdmin(e.role)
+    is_lecturer: isLecturerEmp_(e), is_hr: isHR(e.role), is_admin: isAdmin(e.role),
+    summer_comp_days: e.summer_comp_days || 0,
+    // Phân định đơn vị: danh sách phân công + đơn vị đang làm trưởng (rỗng nếu chưa bật)
+    units:        unitsEnabled_() ? assignmentsOf_(e.cccd) : [],
+    headed_units: unitsEnabled_() ? headedUnits_(e.cccd) : [],
+    is_manager:   unitsEnabled_() ? headedUnits_(e.cccd).length > 0 : isManager(e.role)
   };
 }
 
@@ -415,6 +750,12 @@ function route(action, data, token) {
       case 'update-employee':     return updateEmployee(token, data);
 
       case 'holiday-settings':    return ok_({ holidays: getHolidaySettings(data.year) });
+      case 'data-check': {
+        var me = verifyToken(token);
+        if (!me) return authFail_();
+        if (!isHR(me.role)) return fail_('Chỉ Nhân sự mới có quyền');
+        return ok_(kiemTraDuLieu_());
+      }
       case 'save-holiday':        return saveHolidaySetting(token, data);
       case 'delete-holiday':      return deleteHolidaySetting(token, data);
 
@@ -464,7 +805,7 @@ function login(cccd) {
                  min_length: CONFIG.ADMIN_PW_MIN_LENGTH });
   }
 
-  if (isManager(emp.role) && emp.departments.length > 1) {
+  if (!unitsEnabled_() && isManager(emp.role) && emp.departments.length > 1) {
     return ok_({ needSelectDept: true, departments: emp.departments, name: emp.name, cccd: emp.cccd });
   }
   return issueToken_(emp, emp.department);
@@ -620,6 +961,7 @@ function mapRequest_(row) {
     history:       parseJSON_(row[LR.HISTORY], []),
     half_day:      String(row[LR.HALF_DAY] || 'none'),
     return_info:   parseJSON_(row[LR.RETURN_INFO], null),
+    leave_type:    String(row[LR.TYPE] || CONFIG.LEAVE_TYPES.ANNUAL),
     leave_year:    from ? leaveYearRange(leaveYearStartOf(from)).label : ''
   };
 }
@@ -691,8 +1033,35 @@ function createLeaveRequest(token, data) {
                  '). Vui lòng tách thành 2 đơn.');
   }
 
-  // Kỳ nghỉ chính thức của giảng viên
-  if (isLecturer(emp.role)) {
+  // Đơn vị đứng tên đơn: mặc định là đơn vị chính theo phân công
+  var unit = emp.department, head = '';
+  if (unitsEnabled_()) {
+    var assigns = assignmentsOf_(emp.cccd);
+    if (!assigns.length) return fail_('Tài khoản chưa được phân công đơn vị. Liên hệ HR.');
+    // Đơn luôn đứng tên đơn vị chính; đơn vị kiêm nhiệm chỉ nhận thông báo
+    unit = primaryUnitOf_(emp.cccd, assigns[0].unit);
+    head = unitHead_(unit);
+    if (!head) return fail_('Đơn vị ' + unit + ' chưa có trưởng đơn vị. Liên hệ HR.');
+  }
+  // Trưởng đơn vị tự duyệt khi đơn đứng tên đơn vị mình đứng đầu
+  var selfApproved = unitsEnabled_() ? head === emp.cccd : isManager(emp.role);
+
+  var lecturer  = isLecturerEmp_(emp);
+  var leaveType = data.leave_type === CONFIG.LEAVE_TYPES.SUMMER_COMP ? CONFIG.LEAVE_TYPES.SUMMER_COMP : CONFIG.LEAVE_TYPES.ANNUAL;
+  var isComp    = leaveType === CONFIG.LEAVE_TYPES.SUMMER_COMP;
+  var compCap   = 0;
+  if (isComp) {
+    // Nghỉ bù hè: chỉ giảng viên; trong tháng 6 của năm học; ngoài thời gian nghỉ hè; tối đa bằng số ngày nghỉ hè
+    if (!lecturer) return fail_('Chỉ giảng viên mới đăng ký nghỉ bù hè');
+    var summers = getHolidaySettings(ly).filter(function (h) { return h.type === 'summer'; });
+    if (!summers.length) return fail_('Chưa có lịch nghỉ hè năm học ' + range.label + '. Liên hệ Nhân sự.');
+    if (from.getMonth() !== 5 || to.getMonth() !== 5 || from.getFullYear() !== ly + 1) {
+      return fail_('Nghỉ bù hè chỉ đăng ký trong tháng 6/' + (ly + 1));
+    }
+    if (findHolidayOverlap(from, to)) return fail_('Ngày nghỉ bù phải nằm ngoài thời gian nghỉ hè');
+    summers.forEach(function (h) { compCap += calcWorkDays(toDate(h.from_date), toDate(h.to_date)); });
+  } else if (lecturer) {
+    // Kỳ nghỉ chính thức của giảng viên
     var holiday = findHolidayOverlap(from, to);
     if (holiday) {
       var typeLabel = holiday.type === 'summer' ? 'nghỉ hè' : 'nghỉ Tết';
@@ -708,10 +1077,11 @@ function createLeaveRequest(token, data) {
   if (halfDay !== 'none') {
     if (from.getTime() !== to.getTime()) return fail_('Nghỉ nửa ngày chỉ áp dụng khi từ ngày và đến ngày là cùng 1 ngày');
     if (from.getDay() === 0 || from.getDay() === 6) return fail_('Không thể nghỉ nửa ngày vào cuối tuần');
+    if (publicHolidaySet_()[dayKey_(from)]) return fail_('Ngày này là ngày nghỉ lễ, Tết — không cần tạo đơn');
     days = 0.5;
   } else {
     days = calcWorkDays(from, to);
-    if (days <= 0) return fail_('Không có ngày làm việc (cuối tuần không tính)');
+    if (days <= 0) return fail_('Không có ngày làm việc (cuối tuần và ngày nghỉ lễ, Tết không tính)');
   }
 
   var id;
@@ -719,7 +1089,10 @@ function createLeaveRequest(token, data) {
     invalidate_(CONFIG.SHEETS.LEAVE_REQUESTS);
     var me = findEmployeeByCCCD(emp.cccd, ly);
     var avail = me.annual_leave_days - me.used_leave_days - me.pending_leave_days;
-    if (days > avail) {
+    if (isComp) {
+      var compLeft = compCap - (me.summer_comp_days || 0);
+      if (days > compLeft) return fail_('Vượt số ngày nghỉ bù hè. Còn được nghỉ bù ' + Math.max(compLeft, 0) + ' ngày.');
+    } else if (days > avail) {
       return fail_('Vượt số ngày phép còn lại của năm học ' + range.label + '. Bạn còn ' + Math.max(avail, 0) + ' ngày' +
                    (me.pending_leave_days > 0 ? ' (đã trừ ' + me.pending_leave_days + ' ngày đang chờ duyệt)' : '') + '.');
     }
@@ -728,25 +1101,43 @@ function createLeaveRequest(token, data) {
     id = newRequestId_();
     var now = new Date().toISOString();
     var halfLabel = { none: '', morning: ' (buổi sáng)', afternoon: ' (buổi chiều)' }[halfDay];
-    var history = [historyEntry_(emp, CONFIG.STATUS.PENDING, 'Tạo đơn xin nghỉ phép' + halfLabel)];
+    var history = [historyEntry_(emp, CONFIG.STATUS.PENDING, (isComp ? 'Tạo đơn nghỉ bù hè' : 'Tạo đơn xin nghỉ phép') + halfLabel)];
+    // Trưởng đơn vị tự duyệt đơn của mình rồi chuyển thẳng cho Nhân sự xác nhận
+    var status = CONFIG.STATUS.PENDING, approverId = '', approverNote = '';
+    if (selfApproved) {
+      status = CONFIG.STATUS.APPROVED;
+      approverId = emp.cccd;
+      approverNote = 'Trưởng đơn vị tự duyệt khi tạo đơn';
+      history.push(historyEntry_(emp, CONFIG.STATUS.APPROVED, approverNote, 'manager'));
+    }
 
     appendRow_(CONFIG.SHEETS.LEAVE_REQUESTS, [
-      id, emp.cccd, emp.name, emp.department, fmtDMY(from), fmtDMY(to), days, reason,
-      CONFIG.STATUS.PENDING, '', '', '', '', now, now,
-      String(data.attachment || '').trim(), JSON.stringify(history), halfDay, ''
+      id, emp.cccd, emp.name, unit, fmtDMY(from), fmtDMY(to), days, reason,
+      status, approverId, approverNote, '', '', now, now,
+      String(data.attachment || '').trim(), JSON.stringify(history), halfDay, '', leaveType
     ]);
     return ok_();
   });
   if (!res.success) return res;
 
-  logActivity('CREATE', emp.cccd, id + ' ' + days + 'd half=' + halfDay);
-  try { notifyManagerNewRequest(emp, id, fmtDMY(from), fmtDMY(to), days, reason, halfDay); }
-  catch (e) { Logger.log('[Email] ' + e); }
+  logActivity('CREATE', emp.cccd, id + ' ' + days + 'd half=' + halfDay + (isComp ? ' type=summer_comp' : ''));
+  try {
+    if (selfApproved) {
+      notifyHRPendingConfirm(emp.name, unit, id, fmtDMY(from), fmtDMY(to), days);
+      notifySecondaryUnits_(emp.cccd, emp.name, unit, id, fmtDMY(from), fmtDMY(to), days);
+    } else {
+      notifyManagerNewRequest(emp, id, fmtDMY(from), fmtDMY(to), days, reason, halfDay, unit);
+    }
+  } catch (e) { Logger.log('[Email] ' + e); }
 
-  var msg = halfDay !== 'none'
-    ? 'Tạo đơn thành công (' + (halfDay === 'morning' ? 'buổi sáng' : 'buổi chiều') + ' ngày ' + fmtDMY(from) + '), đang chờ phê duyệt.'
-    : 'Tạo đơn thành công (' + days + ' ngày làm việc), đang chờ phê duyệt.';
-  return ok_({ message: msg, request_id: id, days: days, half_day: halfDay });
+  var msg = selfApproved
+    ? 'Tạo đơn thành công (' + days + ' ngày). Đơn đã được tự duyệt và chuyển Nhân sự xác nhận.'
+    : halfDay !== 'none'
+      ? 'Tạo đơn thành công (' + (halfDay === 'morning' ? 'buổi sáng' : 'buổi chiều') + ' ngày ' + fmtDMY(from) + '), đang chờ phê duyệt.'
+      : 'Tạo đơn thành công (' + days + ' ngày làm việc), đang chờ phê duyệt.';
+  if (isComp) msg = 'Tạo đơn nghỉ bù hè thành công (' + days + ' ngày, không trừ phép năm). ' +
+                  (selfApproved ? 'Đơn đã được tự duyệt và chuyển Nhân sự xác nhận.' : 'Đang chờ phê duyệt.');
+  return ok_({ message: msg, request_id: id, days: days, half_day: halfDay, leave_type: leaveType });
 }
 
 function getLeaveRequests(token, params) {
@@ -763,17 +1154,20 @@ function getLeaveRequests(token, params) {
   var myCCCD  = emp.cccd;
   var myDepts = emp.departments;
   var mine    = function (r) { return r.employee_id === myCCCD; };
+  var myUnits = unitsEnabled_() ? headedUnits_(myCCCD) : null;
+  var isMgr   = myUnits ? myUnits.length > 0 : isManager(emp.role);
+  var managesUnit = function (r) { return myUnits ? myUnits.indexOf(r.department) !== -1 : myDepts.indexOf(r.department) !== -1; };
 
   if (scope === 'mine') {
     rows = rows.filter(mine);
   } else if (scope === 'team') {
-    if (isManager(emp.role))  rows = rows.filter(function (r) { return myDepts.indexOf(r.department) !== -1 && !mine(r); });
+    if (isMgr)                rows = rows.filter(function (r) { return managesUnit(r) && !mine(r); });
     else if (isHR(emp.role))  rows = rows.filter(function (r) { return !mine(r); });
     else                      rows = [];
   } else if (isHR(emp.role)) {
     // HR: xem tất cả
-  } else if (isManager(emp.role)) {
-    rows = rows.filter(function (r) { return myDepts.indexOf(r.department) !== -1; });
+  } else if (isMgr) {
+    rows = rows.filter(managesUnit);
   } else {
     rows = rows.filter(mine);
   }
@@ -833,6 +1227,9 @@ function checkApproveScope_(emp, reqId) {
   if (!req) return 'Không tìm thấy đơn';
   if (isHR(emp.role)) return '';
   if (req.employee_id === emp.cccd) return 'Không thể tự duyệt đơn của chính mình';
+  if (unitsEnabled_()) {
+    return unitHead_(req.department) === emp.cccd ? '' : 'Đơn không thuộc đơn vị bạn quản lý';
+  }
   if (emp.departments.indexOf(req.department) === -1) return 'Đơn không thuộc đơn vị bạn quản lý';
   return '';
 }
@@ -840,7 +1237,7 @@ function checkApproveScope_(emp, reqId) {
 function approveRequest(token, data) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
-  if (!canApprove(emp.role)) return fail_('Không có quyền phê duyệt');
+  if (!canApproveEmp_(emp)) return fail_('Không có quyền phê duyệt');
   var err = checkApproveScope_(emp, data.request_id);
   if (err) return fail_(err);
 
@@ -851,6 +1248,7 @@ function approveRequest(token, data) {
   try {
     var q = r.request;
     notifyHRPendingConfirm(q.employee_name, q.department, q.id, q.from_date, q.to_date, q.days);
+    notifySecondaryUnits_(q.employee_id, q.employee_name, q.department, q.id, q.from_date, q.to_date, q.days);
   } catch (e) { Logger.log('[Email] approve: ' + e); }
   return ok_({ message: 'Đã đồng ý đơn nghỉ phép' });
 }
@@ -858,7 +1256,7 @@ function approveRequest(token, data) {
 function rejectRequest(token, data) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
-  if (!canApprove(emp.role)) return fail_('Không có quyền');
+  if (!canApproveEmp_(emp)) return fail_('Không có quyền');
   var note = String(data.note || '').trim();
   if (!note) return fail_('Vui lòng nhập lý do từ chối');
   var err = checkApproveScope_(emp, data.request_id);
@@ -1086,7 +1484,7 @@ function hrRejectReturn(token, data) {
 function getEmployeeLeaveInfo(token, data) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
-  if (!canApprove(emp.role)) return fail_('Không có quyền');
+  if (!canApproveEmp_(emp)) return fail_('Không có quyền');
   if (!data.cccd) return fail_('Thiếu CCCD nhân viên');
 
   var ly = leaveYearStartOf(toDate(data.date) || today_());
@@ -1119,11 +1517,11 @@ function getEmployeeLeaveInfo(token, data) {
 function getStats(token) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
-  if (!canApprove(emp.role)) return fail_('Không có quyền');
+  if (!canApproveEmp_(emp)) return fail_('Không có quyền');
 
   var data = rows_(CONFIG.SHEETS.LEAVE_REQUESTS);
   var range = leaveYearRange(leaveYearStartOf());
-  var myDepts = emp.departments;
+  var myDepts = unitsEnabled_() ? headedUnits_(emp.cccd) : emp.departments;
   var count = { pending: 0, approved: 0, rejected: 0, hr_confirmed: 0, hr_returned: 0, returned: 0, return_pending: 0 };
   var bp = {}, bd = {}, total = 0;
 
@@ -1167,8 +1565,23 @@ function getEmployees(token) {
   var ly = leaveYearStartOf();
   var usage = leaveUsageMap_(ly);
   var em = loadEmployeeMap_();
-  var list = em.order.map(function (c) { return withLeave_(em.map[c], usage, ly); });
-  return ok_({ employees: list, leave_year: leaveYearRange(ly).label });
+  var units = unitsEnabled_();
+  var list = em.order.map(function (c) {
+    var e = withLeave_(em.map[c], usage, ly);
+    if (units) {
+      e.units = assignmentsOf_(c);
+      e.headed_units = headedUnits_(c);
+      e.is_manager = e.headed_units.length > 0;
+      e.is_lecturer = isLecturerEmp_(e);
+      var p = e.units.filter(function (a) { return a.primary; })[0];
+      if (p) e.department = p.unit;
+    } else {
+      e.is_manager = isManager(e.role);
+      e.is_lecturer = isLecturer(e.role);
+    }
+    return e;
+  });
+  return ok_({ employees: list, leave_year: leaveYearRange(ly).label, units_enabled: units });
 }
 
 var VALID_ROLES = ['employee', 'lecturer', 'manager', 'manager_lecturer', 'hr', 'admin'];
@@ -1199,10 +1612,24 @@ function createEmployee(token, data) {
   var existing = loadEmployeeMap_().map[cccd];
   var g = guardAdminRole_(emp, data.role, existing);
   if (g) return fail_(g);
-  if (existing && existing.departments.indexOf(dept) !== -1) return fail_('CCCD đã tồn tại trong đơn vị này');
-
-  appendRow_(CONFIG.SHEETS.EMPLOYEES, [cccd, name, dept, data.role, String(data.email || '').trim(), fmtDMY(start)]);
   var leaveDays = calcAnnualLeaveDays(fmtDMY(start));
+
+  if (unitsEnabled_()) {
+    // Một người một dòng EMPLOYEES; đơn vị và giảng viên ghi ở ASSIGNMENTS
+    if (existing) return fail_('CCCD đã tồn tại. Muốn thêm đơn vị kiêm nhiệm, thêm dòng trong sheet ASSIGNMENTS.');
+    if (!unitExists_(dept)) return fail_('Đơn vị "' + dept + '" chưa có trong sheet UNITS. Kiểm tra lại tên đơn vị.');
+    var sr = splitRole_(data.role);
+    return withLock_(function () {
+      appendRow_(CONFIG.SHEETS.EMPLOYEES, [cccd, name, dept, sr.sysRole, String(data.email || '').trim(), fmtDMY(start)]);
+      appendRow_(CONFIG.SHEETS.ASSIGNMENTS, [cccd, name, dept, sr.vaiTro || 'nhân viên', 'có', 'Tạo từ trang Nhân viên']);
+      logActivity('CREATE_EMP', emp.cccd, cccd + ' ' + name + ' unit=' + dept + ' role=' + sr.sysRole + ' vai_tro=' + (sr.vaiTro || ''));
+      var note = isManager(data.role) ? ' Lưu ý: trưởng đơn vị được đặt trong sheet UNITS.' : '';
+      return ok_({ message: 'Thêm nhân viên thành công (' + leaveDays + ' ngày phép/năm học).' + note });
+    });
+  }
+
+  if (existing && existing.departments.indexOf(dept) !== -1) return fail_('CCCD đã tồn tại trong đơn vị này');
+  appendRow_(CONFIG.SHEETS.EMPLOYEES, [cccd, name, dept, data.role, String(data.email || '').trim(), fmtDMY(start)]);
   logActivity('CREATE_EMP', emp.cccd, cccd + ' ' + name + ' dept=' + dept + ' role=' + data.role);
   return ok_({ message: 'Thêm nhân viên thành công (' + leaveDays + ' ngày phép/năm học)' });
 }
@@ -1241,6 +1668,11 @@ function updateEmployee(token, data) {
     if (empMap[newCCCD]) return fail_('CCCD mới đã tồn tại trong hệ thống');
   }
 
+  var unitsMode = unitsEnabled_();
+  var sr = unitsMode && data.role ? splitRole_(data.role) : null;
+  var newUnit = unitsMode ? String(data.department || '').trim() : '';
+  if (newUnit && !unitExists_(newUnit)) return fail_('Đơn vị "' + newUnit + '" chưa có trong sheet UNITS. Kiểm tra lại tên đơn vị.');
+
   return withLock_(function () {
     invalidate_(CONFIG.SHEETS.EMPLOYEES);
     var rows = rows_(CONFIG.SHEETS.EMPLOYEES);
@@ -1253,7 +1685,7 @@ function updateEmployee(token, data) {
       var cells = {};
       cells[EC.CCCD + 1] = newCCCD || cccd; // luôn ghi lại dạng văn bản đủ 12 số
       if (data.name)                cells[EC.NAME + 1]  = String(data.name).trim();
-      if (data.role)                cells[EC.ROLE + 1]  = data.role;
+      if (data.role)                cells[EC.ROLE + 1]  = sr ? sr.sysRole : data.role;
       if (data.email !== undefined) cells[EC.EMAIL + 1] = String(data.email || '').trim();
       if (start)                    cells[EC.START + 1] = fmtDMY(start);
       var rowDept = String(rows[i][EC.DEPT] || '').trim();
@@ -1261,6 +1693,11 @@ function updateEmployee(token, data) {
         cells[EC.DEPT + 1] = newDept; deptChanged = true;
       }
       setCells_(CONFIG.SHEETS.EMPLOYEES, i + 1, cells);
+    }
+
+    if (unitsMode) {
+      syncUnitData_(cccd, { newCCCD: newCCCD, name: data.name ? String(data.name).trim() : '',
+                            primaryUnit: newUnit, vaiTro: sr ? sr.vaiTro : '' });
     }
 
     var moved = 0;
@@ -1289,6 +1726,11 @@ function deleteEmployee(me, data) {
   if (!cccd) return fail_('Thiếu CCCD');
   if (cccd === me.cccd) return fail_('Không thể tự xóa tài khoản của chính mình');
   var dept = String(data.department || 'all').trim();
+  if (unitsEnabled_()) {
+    var heads = headedUnits_(cccd);
+    if (heads.length) return fail_('Người này đang là trưởng đơn vị: ' + heads.join(', ') + '. Đổi trưởng đơn vị trong sheet UNITS trước khi xóa.');
+    dept = 'all';   // một người một dòng EMPLOYEES; xóa toàn bộ phân công
+  }
 
   return withLock_(function () {
     invalidate_(CONFIG.SHEETS.EMPLOYEES);
@@ -1306,6 +1748,13 @@ function deleteEmployee(me, data) {
     }
     invalidate_(CONFIG.SHEETS.EMPLOYEES);
     if (!removed.length) return fail_('Nhân viên không thuộc đơn vị "' + dept + '"');
+    if (unitsEnabled_()) {
+      var ash = sheet_(CONFIG.SHEETS.ASSIGNMENTS), arows = rows_(CONFIG.SHEETS.ASSIGNMENTS);
+      for (var a = arows.length - 1; a >= 1; a--) {
+        if (normalizeCCCD(arows[a][AS.CCCD]) === cccd) { removed.push(arows[a].map(String)); ash.deleteRow(a + 1); }
+      }
+      invalidate_(CONFIG.SHEETS.ASSIGNMENTS);
+    }
     if (removed.length === total) PropertiesService.getScriptProperties().deleteProperty('ADMINPW_' + cccd);
     // Lưu bản sao dòng đã xóa vào nhật ký để có thể khôi phục thủ công
     logActivity('DELETE_EMP', me.cccd, cccd + ' dept=' + dept + ' data=' + JSON.stringify(removed));
@@ -1557,7 +2006,7 @@ function getHolidaySettings(year) {
 
 /** Tìm kỳ nghỉ bị trùng với khoảng [from, to] — xét mọi năm học */
 function findHolidayOverlap(from, to) {
-  var list = getHolidaySettings('all');
+  var list = getHolidaySettings('all').filter(function (h) { return !isPublicHolidayType_(h.type); });
   for (var i = 0; i < list.length; i++) {
     var hF = toDate(list[i].from_date), hT = toDate(list[i].to_date);
     if (hF && hT && from <= hT && to >= hF) return list[i];
@@ -1574,7 +2023,7 @@ function saveHolidaySetting(token, data) {
   if (!year || !data.type || !data.from_date || !data.to_date) {
     return fail_('Thiếu thông tin: năm học, loại, ngày bắt đầu, ngày kết thúc');
   }
-  if (CONFIG.HOLIDAY_TYPES.indexOf(data.type) === -1) return fail_('Loại kỳ nghỉ không hợp lệ (summer / tet)');
+  if (CONFIG.HOLIDAY_TYPES.indexOf(data.type) === -1) return fail_('Loại kỳ nghỉ không hợp lệ');
   var from = toDate(data.from_date), to = toDate(data.to_date);
   if (!from || !to) return fail_('Ngày không hợp lệ');
   if (from > to)    return fail_('Ngày bắt đầu sau ngày kết thúc');
@@ -1749,14 +2198,17 @@ function buildEmailHTML(title, rows, footer) {
 
 function loginLink_() { return '<a href="' + CONFIG.APP_URL + '" style="color:#F4B942">' + CONFIG.APP_URL + '</a>'; }
 
-function notifyManagerNewRequest(emp, requestId, fromDate, toDate, days, reason, halfDay) {
+function notifyManagerNewRequest(emp, requestId, fromDate, toDate, days, reason, halfDay, unit) {
+  var dept = unit || emp.department;
   var daysText = halfDay && halfDay !== 'none'
     ? '0.5 ngày (' + (halfDay === 'morning' ? 'Buổi sáng' : 'Buổi chiều') + ')'
     : days + ' ngày làm việc';
-  findManagerContacts_(emp.department, emp.cccd).forEach(function (m) {
+  var head = unitsEnabled_() ? unitHead_(dept) : '';
+  var recipients = head ? [personOf_(head)].filter(Boolean) : findManagerContacts_(dept, emp.cccd);
+  recipients.forEach(function (m) {
     sendNotification(m.email, '[Cần duyệt] Đơn xin nghỉ phép của ' + emp.name,
       buildEmailHTML('Đơn xin nghỉ phép mới',
-        [['VC-NLĐ', emp.name], ['Đơn vị', emp.department], ['Mã đơn', requestId],
+        [['VC-NLĐ', emp.name], ['Đơn vị', dept], ['Mã đơn', requestId],
          ['Từ ngày', fromDate], ['Đến ngày', toDate], ['Số ngày', daysText], ['Lý do', reason]],
         'Đơn đang chờ bạn phê duyệt. Vui lòng đăng nhập ' + loginLink_() + ' để xem xét.'));
   });

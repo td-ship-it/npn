@@ -567,6 +567,7 @@
         <div><div class="section-title">Danh sách nhân viên</div><div class="section-sub" id="employees-sub">Quản lý hồ sơ nhân sự</div></div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input type="text" class="form-input" id="filter-emp-search" placeholder="🔍 Tìm tên / CCCD / đơn vị..." style="width:240px;padding:6px 12px;font-size:0.8rem" oninput="debounce('empSearch', renderEmployees, 250)" />
+          <button class="btn btn-secondary btn-sm" onclick="runDataCheck()" title="Kiểm tra EMPLOYEES, UNITS, ASSIGNMENTS">🔍 Kiểm tra dữ liệu</button>
           <button class="btn btn-primary btn-sm" onclick="openEmployeeModal()">➕ Thêm nhân viên</button>
         </div>
       </div>
@@ -672,6 +673,20 @@
 </div>
 
 <!-- MODAL: HẾT PHÉP -->
+<div class="modal-overlay" id="modal-data-check">
+  <div class="modal" style="max-width:720px">
+    <div class="modal-header">
+      <div class="modal-title">🔍 Kiểm tra dữ liệu phân công</div>
+      <button class="modal-close" onclick="closeModal('modal-data-check')">✕</button>
+    </div>
+    <div class="modal-body" id="data-check-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="runDataCheck()">↻ Kiểm tra lại</button>
+      <button class="btn btn-primary" onclick="closeModal('modal-data-check')">Đóng</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-no-leave">
   <div class="modal" style="max-width:440px">
     <div class="modal-header">
@@ -824,7 +839,9 @@
       <div class="form-row">
         <div class="form-group">
           <label class="form-label">ĐƠN VỊ *</label>
-          <input type="text" id="emp-dept" class="form-input" placeholder="Khoa CNTT" />
+          <input type="text" id="emp-dept" class="form-input" placeholder="Bộ môn …" list="unit-list" />
+          <datalist id="unit-list"></datalist>
+          <div class="form-hint" id="emp-dept-hint"></div>
         </div>
         <div class="form-group">
           <label class="form-label">VAI TRÒ *</label>
@@ -1032,8 +1049,12 @@ const isAdmin    = r => r === 'admin';
 const isHR       = r => r === 'hr' || isAdmin(r);   // Quản trị có toàn bộ quyền Nhân sự
 const canApprove = r => isManager(r) || isHR(r);
 // Vai trò hiệu lực: trưởng đơn vị theo sheet UNITS được xem như manager dù cột role ghi employee/lecturer
-const effRole = u => (u && u.is_manager && !isManager(u.role) && !isHR(u.role))
-  ? (u.is_lecturer ? 'manager_lecturer' : 'manager') : (u ? u.role : '');
+const effRole = u => {
+  if (!u) return '';
+  if (isHR(u.role) || u.is_manager === undefined) return u.role;
+  if (u.is_manager) return u.is_lecturer ? 'manager_lecturer' : 'manager';
+  return u.is_lecturer ? 'lecturer' : 'employee';
+};
 const baseStatus = s => String(s || '').replace(/(_partial_returned)+$/, '');
 const isUsedStatus = s => ['approved', 'hr_confirmed'].includes(baseStatus(s));
 
@@ -1098,7 +1119,7 @@ function yearsSince(s) {
   if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) y--;
   return Math.max(0, y);
 }
-function annualLeaveFrom(s) { return parseDate(s) ? Math.min(12 + Math.floor(yearsSince(s) / 5), 18) : 12; }
+function annualLeaveFrom(s) { return parseDate(s) ? 12 + Math.floor(yearsSince(s) / 5) : 12; }
 function calcWorkingDays(s, e) {
   const ph = publicHolidaySet();
   let c = 0; const d = new Date(s);
@@ -1289,8 +1310,9 @@ async function initApp() {
       ? `${u.department} (+${u.departments.length - 1} đơn vị khác)` : u.department;
   }
   const rb = $('sidebar-role-badge');
-  rb.className = 'role-badge badge-' + (ROLE_LABELS[u.role] ? u.role : 'employee');
-  rb.textContent = ROLE_LABELS[u.role] || u.role;
+  const shownRole = effRole(u);
+  rb.className = 'role-badge badge-' + (ROLE_LABELS[shownRole] ? shownRole : 'employee');
+  rb.textContent = ROLE_LABELS[shownRole] || shownRole;
 
   updateQuota(u);
   buildNav(effRole(u));
@@ -2116,6 +2138,7 @@ async function loadEmployees() {
   const res = await apiCall('employees');
   if (!res.success) { c.innerHTML = emptyHTML('⚠️', res.message); return; }
   state.employees = res.employees || [];
+  state.unitsEnabled = !!res.units_enabled;
   $('employees-sub').textContent = `Phép tính theo năm học ${res.leave_year || ''}`;
   renderEmployees();
 }
@@ -2124,7 +2147,7 @@ function renderEmployees() {
   const c = $('employees-container');
   const q = ($('filter-emp-search').value || '').trim().toLowerCase();
   let emps = state.employees;
-  if (q) emps = emps.filter(e => (e.name || '').toLowerCase().includes(q) || e.cccd.includes(q) || (e.departments || []).join(' ').toLowerCase().includes(q));
+  if (q) emps = emps.filter(e => (e.name || '').toLowerCase().includes(q) || e.cccd.includes(q) || [e.department, ...(e.departments || []), ...((e.units || []).map(x => x.unit))].join(' ').toLowerCase().includes(q));
   if (!emps.length) { c.innerHTML = emptyHTML('👥', q ? 'Không tìm thấy nhân viên phù hợp' : 'Chưa có nhân viên nào'); return; }
   let html = `<table><thead><tr>
     <th>CCCD</th><th>Họ tên</th><th>Đơn vị</th><th>Vai trò</th><th>Ngày vào làm</th><th>Thâm niên</th>
@@ -2132,12 +2155,14 @@ function renderEmployees() {
   </tr></thead><tbody>`;
   emps.forEach(e => {
     employeeCache[e.cccd] = e;
-    const extra = e.departments && e.departments.length > 1 ? ` <span style="font-size:0.7rem;color:var(--muted)" title="${esc(e.departments.join(', '))}">(+${e.departments.length - 1})</span>` : '';
+    const others = e.units ? e.units.filter(x => !x.primary).map(x => x.unit) : (e.departments || []).slice(1);
+    const extra = others.length ? ` <span style="font-size:0.7rem;color:var(--muted)" title="Kiêm nhiệm: ${esc(others.join(', '))}">(+${others.length} kiêm nhiệm)</span>` : '';
+    const er = effRole(e);
     html += `<tr>
       <td data-label="CCCD"><span class="mono-id">${esc(e.cccd)}</span></td>
       <td data-label="Họ tên"><strong>${esc(e.name)}</strong></td>
       <td data-label="Đơn vị">${esc(e.department)}${extra}</td>
-      <td data-label="Vai trò"><span class="role-badge badge-${esc(e.role)}">${esc(ROLE_LABELS[e.role] || e.role)}</span></td>
+      <td data-label="Vai trò"><span class="role-badge badge-${esc(er)}">${esc(ROLE_LABELS[er] || er)}</span></td>
       <td data-label="Ngày vào làm" style="color:var(--sky)">${esc(e.start_date || '—')}</td>
       <td data-label="Thâm niên" class="td-center" style="font-weight:600">${e.seniority_years} năm</td>
       <td data-label="Phép/năm" class="td-center" style="font-weight:700">${e.annual_leave_days}</td>
@@ -2152,6 +2177,22 @@ function renderEmployees() {
     </tr>`;
   });
   c.innerHTML = html + '</tbody></table>';
+}
+
+async function runDataCheck() {
+  const body = $('data-check-body');
+  body.innerHTML = loadingHTML();
+  openModal('modal-data-check');
+  const res = await apiCall('data-check');
+  if (!res.success) { body.innerHTML = emptyHTML('⚠️', res.message); return; }
+  if (res.ok) { body.innerHTML = emptyHTML('✅', 'Không có lỗi. EMPLOYEES, UNITS, ASSIGNMENTS khớp nhau.'); return; }
+  const groups = {};
+  res.issues.forEach(i => (groups[i.muc] = groups[i.muc] || []).push(i.chi_tiet));
+  body.innerHTML = `<div style="font-size:0.85rem;color:var(--slate);margin-bottom:10px">Tìm thấy ${res.issues.length} vấn đề. Sửa trong Google Sheet rồi bấm "Kiểm tra lại".</div>` +
+    Object.keys(groups).map(m => `<div style="margin-bottom:12px">
+      <div style="font-weight:700;color:var(--gold);margin-bottom:4px">${esc(m)} (${groups[m].length})</div>
+      <ul style="margin:0;padding-left:18px;font-size:0.8rem;color:var(--slate);max-height:160px;overflow:auto">${groups[m].map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    </div>`).join('');
 }
 
 function openEmployeeModal(cccd) {
@@ -2171,7 +2212,13 @@ function openEmployeeModal(cccd) {
   if (admin) roleSel.insertAdjacentHTML('beforeend', '<option value="admin">🛡️ Quản trị hệ thống</option>');
   $('emp-name').value = e ? e.name : '';
   $('emp-dept').value = e ? e.department : '';
-  $('emp-role').value = e ? e.role : 'employee';
+  $('emp-role').value = e ? effRole(e) : 'employee';
+  // Gợi ý tên đơn vị (phải trùng với sheet UNITS)
+  const unitNames = [...new Set((state.employees || []).map(x => x.department).filter(Boolean))].sort();
+  $('unit-list').innerHTML = unitNames.map(n => `<option value="${esc(n)}">`).join('');
+  $('emp-dept-hint').textContent = state.unitsEnabled
+    ? 'Đơn vị chính. Tên phải trùng sheet UNITS. Đơn vị kiêm nhiệm và trưởng đơn vị sửa trong Google Sheet (ASSIGNMENTS, UNITS).'
+    : '';
   $('emp-email').value = e ? e.email : '';
   $('emp-start').value = e ? vnToISO(e.start_date) : '';
   $('employee-modal-title').textContent = e ? '✏️ Cập nhật thông tin nhân viên' : '➕ Thêm nhân viên mới';
@@ -2313,6 +2360,7 @@ async function ensureEmployeesLoaded() {
   const res = await apiCall('employees');
   if (!res.success) { showToast('❌ ' + res.message, 'error'); return false; }
   state.employees = res.employees || [];
+  state.unitsEnabled = !!res.units_enabled;
   state.employees.forEach(e => { employeeCache[e.cccd] = e; });
   return true;
 }
