@@ -376,15 +376,24 @@
       <h2>Đăng nhập</h2>
       <p class="login-subtitle">Chào mừng đến với Sổ tay Quản lý nghỉ phép.</p>
     <div class="form-group">
-      <label class="form-label" for="login-cccd">MÃ SỐ NHÂN VIÊN</label>
+      <label class="form-label" for="login-cccd">TÊN ĐĂNG NHẬP (SỐ CCCD)</label>
       <div style="position:relative">
         <input type="text" id="login-cccd" class="form-input mono" inputmode="numeric"
-               placeholder="Nhập 12 số CCCD..." maxlength="12" autocomplete="off"
+               placeholder="Nhập 12 số CCCD..." maxlength="12" autocomplete="username"
                oninput="onCCCDInput(this)"
-               onkeydown="if(event.key==='Enter'&&this.value.length===12)doLogin()" />
+               onkeydown="if(event.key==='Enter'&&this.value.length===12)$('login-password').focus()" />
         <span id="cccd-counter" style="position:absolute;right:13px;top:50%;transform:translateY(-50%);font-size:0.72rem;font-family:'JetBrains Mono',monospace;color:var(--muted);pointer-events:none">0/12</span>
       </div>
-      
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="login-password">MẬT KHẨU</label>
+      <div style="position:relative">
+        <input type="password" id="login-password" class="form-input" placeholder="Nhập mật khẩu..." autocomplete="current-password"
+               oninput="updateLoginBtn()" onkeydown="if(event.key==='Enter')doLogin()" style="padding-right:44px" />
+        <button type="button" onclick="togglePwVisible('login-password', this)" aria-label="Hiện mật khẩu"
+                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;font-size:1rem;color:var(--muted)">👁</button>
+      </div>
+      <div class="form-hint">Lần đầu đăng nhập, mật khẩu là số CCCD. Hệ thống sẽ yêu cầu bạn đổi mật khẩu ngay.</div>
     </div>
     <button class="btn btn-primary" id="login-btn" style="width:100%;padding:13px;font-size:0.95rem" disabled onclick="doLogin()">🔐 Đăng nhập</button>
     <div id="login-error" class="login-error" role="alert"></div>
@@ -449,6 +458,7 @@
           <span class="quota-remain" id="quota-remain">Còn: 0 ngày</span>
         </div>
       </div>
+      <button class="btn-logout" onclick="openChangePwModal(false)" style="margin-bottom:6px"><span>🔑</span> Đổi mật khẩu</button>
       <button class="btn-logout" onclick="doLogout()"><span>⏻</span> Đăng xuất</button>
     </div>
   </aside>
@@ -571,6 +581,7 @@
           <button class="btn btn-primary btn-sm" onclick="openEmployeeModal()">➕ Thêm nhân viên</button>
         </div>
       </div>
+      <div id="employees-pw-note" class="section-sub" style="margin:-4px 0 10px;color:var(--gold)"></div>
       <div class="table-wrap"><div id="employees-container"></div></div>
     </div>
 
@@ -595,7 +606,7 @@
       <div class="section-header"><div><div class="section-title">🛠️ Công cụ quản trị</div></div></div>
       <div class="tool-grid">
         <div class="tool-card"><h4>🔑 Đổi mật khẩu của tôi</h4><p>Mật khẩu quản trị dùng kèm CCCD khi đăng nhập.</p>
-          <button class="btn btn-secondary btn-sm" onclick="openChangePwModal()">Đổi mật khẩu</button></div>
+          <button class="btn btn-secondary btn-sm" onclick="openChangePwModal(false)">Đổi mật khẩu</button></div>
         <div class="tool-card"><h4>🚪 Đăng xuất tất cả phiên</h4><p>Buộc mọi người dùng khác đăng nhập lại (phiên của bạn được giữ). Dùng khi nghi lộ thông tin đăng nhập.</p>
           <button class="btn btn-danger btn-sm" onclick="adminTool('logout-all','Đăng xuất toàn bộ phiên đăng nhập khác?')">Đăng xuất tất cả</button></div>
         <div class="tool-card"><h4>🧹 Chuẩn hóa dữ liệu</h4><p>Khôi phục số 0 đầu CCCD, đưa ngày tháng về dạng văn bản dd/mm/yyyy trong mọi sheet. Không xóa dữ liệu.</p>
@@ -905,18 +916,20 @@
 <!-- MODAL: ĐỔI MẬT KHẨU -->
 <div class="modal-overlay" id="modal-change-pw">
   <div class="modal" style="max-width:420px">
-    <div class="modal-header"><div class="modal-title">🔑 Đổi mật khẩu Quản trị</div>
-      <button class="modal-close" onclick="closeModal('modal-change-pw')">✕</button></div>
+    <div class="modal-header"><div class="modal-title" id="cpw-title">🔑 Đổi mật khẩu</div>
+      <button class="modal-close" id="cpw-close" onclick="closeModal('modal-change-pw')">✕</button></div>
     <div class="modal-body">
-      <div class="form-group"><label class="form-label">MẬT KHẨU HIỆN TẠI</label><input type="password" id="cpw-old" class="form-input" autocomplete="current-password" /></div>
+      <div id="cpw-intro" class="admin-warn" style="display:none;margin-bottom:14px">Bạn đang dùng mật khẩu mặc định (số CCCD). Vui lòng đặt mật khẩu mới để tiếp tục sử dụng hệ thống.</div>
+      <div class="form-group" id="cpw-old-group"><label class="form-label">MẬT KHẨU HIỆN TẠI</label><input type="password" id="cpw-old" class="form-input" autocomplete="current-password" /></div>
       <div class="form-group"><label class="form-label">MẬT KHẨU MỚI</label><input type="password" id="cpw-new" class="form-input" autocomplete="new-password" />
-        <div class="form-hint">Ít nhất 8 ký tự, gồm cả chữ và số</div></div>
-      <div class="form-group"><label class="form-label">NHẬP LẠI MẬT KHẨU MỚI</label><input type="password" id="cpw-new2" class="form-input" autocomplete="new-password" /></div>
+        <div class="form-hint">Ít nhất 8 ký tự, gồm cả chữ và số, không chứa số CCCD</div></div>
+      <div class="form-group"><label class="form-label">NHẬP LẠI MẬT KHẨU MỚI</label><input type="password" id="cpw-new2" class="form-input" autocomplete="new-password" onkeydown="if(event.key==='Enter')submitChangePw()" /></div>
       <div id="cpw-error" class="form-error"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-secondary" onclick="closeModal('modal-change-pw')">Hủy</button>
-      <button class="btn btn-primary" onclick="submitChangePw()">💾 Lưu</button>
+      <button class="btn btn-secondary" id="cpw-cancel" onclick="closeModal('modal-change-pw')">Hủy</button>
+      <button class="btn btn-secondary" id="cpw-logout" style="display:none" onclick="doLogout()">Đăng xuất</button>
+      <button class="btn btn-primary" id="cpw-btn" onclick="submitChangePw()">💾 Lưu</button>
     </div>
   </div>
 </div>
@@ -1197,6 +1210,7 @@ function apiCall(action, body = {}) {
     .then(r => {
       r = r || { success: false, message: 'Không có phản hồi từ máy chủ' };
       if (r.auth_error && state.token) { showToast(r.message, 'error'); doLogout(); }
+      else if (r.must_change_password && state.token && !$('modal-change-pw').classList.contains('open')) openChangePwModal(true);
       return r;
     })
     .catch(e => ({
@@ -1224,25 +1238,35 @@ function onCCCDInput(input) {
   const ctr = $('cccd-counter');
   ctr.textContent = len + '/12';
   ctr.style.color = len === 12 ? 'var(--accent)' : 'var(--muted)';
-  $('login-btn').disabled = len !== 12;
-  clearTimeout(_timers.autoLogin);
-  if (len === 12) _timers.autoLogin = setTimeout(doLogin, 350);
-  else hideError('login-error');
+  updateLoginBtn();
+  if (len !== 12) hideError('login-error');
+}
+
+function updateLoginBtn() {
+  $('login-btn').disabled = !($('login-cccd').value.length === 12 && $('login-password').value.length > 0);
+}
+
+function togglePwVisible(id, btn) {
+  const el = $(id);
+  el.type = el.type === 'password' ? 'text' : 'password';
+  btn.textContent = el.type === 'password' ? '👁' : '🙈';
 }
 
 async function doLogin() {
   const cccd = $('login-cccd').value.trim();
   const btn = $('login-btn');
+  const password = $('login-password').value;
   if (cccd.length !== 12) return showLoginError('Vui lòng nhập đủ 12 số CCCD');
+  if (!password) return showLoginError('Vui lòng nhập mật khẩu');
   if (btn.dataset.busy) return;
   btn.dataset.busy = '1'; btn.disabled = true;
   btn.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-width:2px"></span> Đang xác thực...';
   hideError('login-error');
-  const res = await apiCall('login', { cccd });
-  delete btn.dataset.busy; btn.innerHTML = '🔐 Đăng nhập'; btn.disabled = false;
-  if (!res.success) return showLoginError(res.message || 'Đăng nhập thất bại');
-  if (res.needPassword) { openAdminPwModal(res); return; }
-  if (res.needSelectDept) { state.pendingCCCD = cccd; showDeptSelector(res.name, res.departments); return; }
+  const res = await apiCall('login', { cccd, password });
+  delete btn.dataset.busy; btn.innerHTML = '🔐 Đăng nhập'; updateLoginBtn();
+  if (!res.success) { $('login-password').value = ''; updateLoginBtn(); return showLoginError(res.message || 'Đăng nhập thất bại'); }
+  $('login-password').value = '';
+  if (res.needSelectDept) { state.pendingTicket = res.ticket; showDeptSelector(res.name, res.departments); return; }
   completeLogin(res);
 }
 
@@ -1255,19 +1279,20 @@ function showDeptSelector(name, departments) {
 
 async function loginWithDept(department) {
   closeModal('modal-select-dept');
-  const res = await apiCall('login-with-dept', { cccd: state.pendingCCCD, department });
+  const res = await apiCall('login-with-dept', { ticket: state.pendingTicket, department });
   if (!res.success) return state.user ? showToast('❌ ' + res.message, 'error') : showLoginError(res.message || 'Đăng nhập thất bại');
   if (state.token) apiCall('logout');
   completeLogin(res);
 }
 
 function completeLogin(res) {
-  state.token = res.token; state.user = res.user; state.pendingCCCD = null;
+  state.token = res.token; state.user = res.user; state.pendingTicket = null;
   localStorage.setItem('hrm_token', res.token);
   localStorage.setItem('hrm_user', JSON.stringify(res.user));
   $('page-login').classList.add('hidden');
   $('app').style.display = 'flex';
-  initApp();
+  if (res.must_change_password || (res.user && res.user.must_change_password)) openChangePwModal(true);
+  else initApp();
 }
 
 function showLoginError(msg) {
@@ -1284,10 +1309,12 @@ function doLogout() {
   localStorage.removeItem('hrm_token'); localStorage.removeItem('hrm_user');
   Object.assign(state, { token: null, user: null, holidays: [], hrList: [], employees: [] });
   Object.keys(requestCache).forEach(k => delete requestCache[k]);
+  cpwForced = false;
   document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
   $('page-login').classList.remove('hidden');
   $('app').style.display = 'none';
   $('login-cccd').value = '';
+  $('login-password').value = '';
   $('cccd-counter').textContent = '0/12';
   $('login-btn').disabled = true;
   hideError('login-error');
@@ -2143,7 +2170,16 @@ async function loadEmployees() {
   renderEmployees();
 }
 
+async function hrResetPw(cccd, name) {
+  if (!confirm(`Đặt lại mật khẩu của ${name}?\n\nMật khẩu sẽ trở về số CCCD. Người này bị đăng xuất và phải đổi mật khẩu ở lần đăng nhập tới.`)) return;
+  const res = await apiCall('hr-reset-password', { cccd });
+  showToast((res.success ? '✅ ' : '❌ ') + res.message, res.success ? 'success' : 'error');
+  if (res.success) loadEmployees();
+}
+
 function renderEmployees() {
+  const notChanged = (state.employees || []).filter(e => !e.has_password).length;
+  $('employees-pw-note').textContent = notChanged ? `🔑 ${notChanged} người chưa đổi mật khẩu (đang dùng mật khẩu mặc định là số CCCD).` : '';
   const c = $('employees-container');
   const q = ($('filter-emp-search').value || '').trim().toLowerCase();
   let emps = state.employees;
@@ -2151,7 +2187,7 @@ function renderEmployees() {
   if (!emps.length) { c.innerHTML = emptyHTML('👥', q ? 'Không tìm thấy nhân viên phù hợp' : 'Chưa có nhân viên nào'); return; }
   let html = `<table><thead><tr>
     <th>CCCD</th><th>Họ tên</th><th>Đơn vị</th><th>Vai trò</th><th>Ngày vào làm</th><th>Thâm niên</th>
-    <th>Phép/năm</th><th>Đã dùng</th><th>Chờ duyệt</th><th>Còn lại</th><th>Email</th><th></th>
+    <th>Phép/năm</th><th>Đã dùng</th><th>Chờ duyệt</th><th>Còn lại</th><th>Email</th><th>Mật khẩu</th><th></th>
   </tr></thead><tbody>`;
   emps.forEach(e => {
     employeeCache[e.cccd] = e;
@@ -2170,7 +2206,10 @@ function renderEmployees() {
       <td data-label="Chờ duyệt" class="td-center td-muted">${fmtDays(e.pending_leave_days)}</td>
       <td data-label="Còn lại" class="td-center" style="color:var(--accent);font-weight:700">${fmtDays(e.remaining_leave_days)}</td>
       <td data-label="Email" class="td-muted" style="font-size:0.78rem">${esc(e.email || '—')}</td>
+      <td data-label="Mật khẩu">${e.has_password ? '<span class="status status-hr_confirmed">Đã đổi</span>' : '<span class="status status-pending">Chưa đổi</span>'}</td>
       <td><div class="actions">
+        ${e.cccd !== state.user.cccd && (isAdmin(state.user.role) || !isAdmin(e.role)) && e.has_password
+          ? `<button class="btn btn-secondary btn-sm" title="Đặt lại mật khẩu về số CCCD" data-cccd="${esc(e.cccd)}" data-name="${esc(e.name)}" onclick="hrResetPw(this.dataset.cccd, this.dataset.name)">🔑</button>` : ''}
         ${!isAdmin(state.user.role) && isAdmin(e.role) ? '' : `<button class="btn btn-secondary btn-sm" onclick="openEmployeeModal('${esc(e.cccd)}')">✏️ Sửa</button>`}
         ${isAdmin(state.user.role) && e.cccd !== state.user.cccd ? `<button class="btn btn-danger btn-sm" title="Xóa nhân viên" onclick="confirmDeleteEmployee('${esc(e.cccd)}')">🗑️</button>` : ''}
       </div></td>
@@ -2334,21 +2373,36 @@ async function submitAdminPw() {
   completeLogin(res);
 }
 
-function openChangePwModal() {
+let cpwForced = false;
+function openChangePwModal(forced) {
+  cpwForced = !!forced;
   ['cpw-old', 'cpw-new', 'cpw-new2'].forEach(id => $(id).value = '');
   hideError('cpw-error');
+  $('cpw-title').textContent = cpwForced ? '🔑 Đặt mật khẩu mới' : '🔑 Đổi mật khẩu';
+  $('cpw-intro').style.display = cpwForced ? 'block' : 'none';
+  $('cpw-old-group').style.display = cpwForced ? 'none' : 'block';   // bắt buộc đổi: mật khẩu hiện tại là số CCCD
+  $('cpw-close').style.display = cpwForced ? 'none' : '';
+  $('cpw-cancel').style.display = cpwForced ? 'none' : '';
+  $('cpw-logout').style.display = cpwForced ? '' : 'none';
   openModal('modal-change-pw');
+  setTimeout(() => $(cpwForced ? 'cpw-new' : 'cpw-old').focus(), 100);
 }
 
 async function submitChangePw() {
-  const oldPw = $('cpw-old').value, pw = $('cpw-new').value;
+  const oldPw = cpwForced ? (state.user && state.user.cccd) : $('cpw-old').value, pw = $('cpw-new').value;
   hideError('cpw-error');
   if (!oldPw || !pw) return showError('cpw-error', 'Vui lòng nhập đủ thông tin');
   if (pw !== $('cpw-new2').value) return showError('cpw-error', 'Hai mật khẩu mới không khớp');
+  const btn = $('cpw-btn'); btn.disabled = true;
   const res = await apiCall('change-password', { old_password: oldPw, new_password: pw });
+  btn.disabled = false;
   if (!res.success) return showError('cpw-error', res.message);
+  const wasForced = cpwForced;
+  cpwForced = false;
+  if (res.user) { state.user = res.user; localStorage.setItem('hrm_user', JSON.stringify(res.user)); }
   closeModal('modal-change-pw');
   showToast('✅ ' + res.message, 'success');
+  if (wasForced) initApp();
 }
 
 // ── Tạo / sửa đơn ──
@@ -2619,10 +2673,10 @@ function toggleTheme() {
 // KHỞI ĐỘNG
 // ============================================================
 document.querySelectorAll('.modal-overlay').forEach(o => {
-  o.addEventListener('click', e => { if (e.target === o) o.classList.remove('open'); });
+  o.addEventListener('click', e => { if (e.target === o && !(cpwForced && o.id === 'modal-change-pw')) o.classList.remove('open'); });
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+  if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.open').forEach(m => { if (!(cpwForced && m.id === 'modal-change-pw')) m.classList.remove('open'); });
 });
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -2630,7 +2684,8 @@ window.addEventListener('DOMContentLoaded', () => {
   if (state.token && state.user) {
     $('page-login').classList.add('hidden');
     $('app').style.display = 'flex';
-    initApp();
+    if (state.user.must_change_password) openChangePwModal(true);
+    else initApp();
   }
 });
 </script>

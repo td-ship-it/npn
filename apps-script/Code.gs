@@ -10,7 +10,7 @@ const CONFIG = {
   SPREADSHEET_ID: '1hRx_unC2Hx5Afg1ZoE5FUoQhbXwjSTWA6I-0ekS25dc',
   // Địa chỉ giao diện trên Cloudflare Pages (dùng cho link trong email) — SỬA THÀNH ĐỊA CHỈ THẬT
   APP_URL: 'https://npn.truongduoc.workers.dev/',
-  VERSION: 'HRM_V340',
+  VERSION: 'HRM_V360',
 
   SHEETS: {
     EMPLOYEES:        'EMPLOYEES',
@@ -27,7 +27,7 @@ const CONFIG = {
                        'created_at','updated_at','attachment','history','half_day','return_info','leave_type'],
     LOGS:             ['timestamp','action','user_id','detail'],
     HOLIDAY_SETTINGS: ['year','type','from_date','to_date','note','created_by','created_at'],
-    UNITS:            ['unit_name','loai','head_cccd','head_name','ghi_chu'],
+    UNITS:            ['unit_name','loai','head_cccd','head_name','ghi_chu','nguoi_duyet_truong_cccd','nguoi_duyet_truong_ten'],
     ASSIGNMENTS:      ['cccd','ho_ten','unit_name','vai_tro','la_chinh','ghi_chu']
   },
   HEADER_COLORS: {
@@ -40,7 +40,7 @@ const CONFIG = {
     LEAVE_REQUESTS:   [1, 2, 5, 6, 10, 12], // id, employee_id, from_date, to_date, approver_id, hr_confirm
     LOGS:             [3],                  // user_id
     HOLIDAY_SETTINGS: [3, 4, 6],            // from_date, to_date, created_by
-    UNITS:            [3],                  // head_cccd
+    UNITS:            [3, 6],               // head_cccd, nguoi_duyet_truong_cccd
     ASSIGNMENTS:      [1]                   // cccd
   },
 
@@ -80,7 +80,7 @@ const LR = { ID:0, EMP_ID:1, EMP_NAME:2, DEPT:3, FROM:4, TO:5, DAYS:6, REASON:7,
              ATTACH:15, HISTORY:16, HALF_DAY:17, RETURN_INFO:18, TYPE:19 };
 const EC = { CCCD:0, NAME:1, DEPT:2, ROLE:3, EMAIL:4, START:5 };
 const HC = { YEAR:0, TYPE:1, FROM:2, TO:3, NOTE:4, BY:5, AT:6 };
-const UN = { NAME:0, TYPE:1, HEAD:2, HEAD_NAME:3, NOTE:4 };          // sheet UNITS
+const UN = { NAME:0, TYPE:1, HEAD:2, HEAD_NAME:3, NOTE:4, APPROVER:5, APPROVER_NAME:6 };          // sheet UNITS
 const AS = { CCCD:0, NAME:1, UNIT:2, ROLE:3, PRIMARY:4, NOTE:5 };     // sheet ASSIGNMENTS
 
 // ============================================================
@@ -298,7 +298,8 @@ function unitRows_() {
   for (var i = 1; i < d.length; i++) {
     var name = String(d[i][UN.NAME] || '').trim();
     if (!name) continue;
-    out.push({ name: name, type: String(d[i][UN.TYPE] || '').trim(), head: normalizeCCCD(d[i][UN.HEAD]) });
+    out.push({ name: name, type: String(d[i][UN.TYPE] || '').trim(), head: normalizeCCCD(d[i][UN.HEAD]),
+               approver: normalizeCCCD(d[i][UN.APPROVER]) });
   }
   return out;
 }
@@ -324,6 +325,26 @@ function assignmentsOf_(cccd) {
 function primaryUnitOf_(cccd, fallback) {
   var a = assignmentsOf_(cccd).filter(function (x) { return x.primary; })[0];
   return a ? a.unit : fallback;
+}
+
+/**
+ * Người duyệt đơn của nhân viên `cccd` đứng tên đơn vị `unit`:
+ *  - nhân viên thường → trưởng đơn vị
+ *  - chính trưởng đơn vị → người duyệt trưởng (UNITS cột F); để trống → '' (tự duyệt)
+ */
+function approverFor_(cccd, unit) {
+  var norm = normalizeCCCD(cccd), name = String(unit || '').trim();
+  var u = unitRows_().filter(function (x) { return x.name === name; })[0];
+  if (!u) return '';
+  if (u.head !== norm) return u.head;
+  return u.approver && u.approver !== norm ? u.approver : '';
+}
+
+/** Các đơn vị có trưởng đơn vị do người này duyệt đơn */
+function approvesHeadsOf_(cccd) {
+  var norm = normalizeCCCD(cccd);
+  return unitRows_().filter(function (u) { return u.approver && u.approver === norm && u.head !== norm; })
+                    .map(function (u) { return u.name; });
 }
 
 /** Các đơn vị mà người này là trưởng */
@@ -385,7 +406,7 @@ function syncUnitData_(cccd, opts) {
 /** Ai được vào luồng phê duyệt: HR, hoặc trưởng của ít nhất một đơn vị */
 function canApproveEmp_(emp) {
   if (!unitsEnabled_()) return canApprove(emp.role);
-  return isHR(emp.role) || headedUnits_(emp.cccd).length > 0;
+  return isHR(emp.role) || headedUnits_(emp.cccd).length > 0 || approvesHeadsOf_(emp.cccd).length > 0;
 }
 
 /** Thông tin liên hệ (tên, email) của một CCCD trong EMPLOYEES */
@@ -465,6 +486,7 @@ function kiemTraDuLieu_() {
     unitSet[u.name] = u;
     if (!u.head) add('UNITS: đơn vị chưa có trưởng', u.name);
     else if (!empSet[u.head]) add('UNITS: trưởng đơn vị không có trong EMPLOYEES', u.name + ' → ' + u.head);
+    if (u.approver && !empSet[u.approver]) add('UNITS: người duyệt trưởng đơn vị không có trong EMPLOYEES', u.name + ' → ' + u.approver);
   });
   var a = rows_(CONFIG.SHEETS.ASSIGNMENTS), primary = {}, pair = {}, hasAssign = {};
   for (var k = 1; k < a.length; k++) {
@@ -660,6 +682,7 @@ function findEmployeeByCCCD(cccd, startYear) {
 function sanitizeEmp(e) {
   return {
     cccd: e.cccd, name: e.name, email: e.email,
+    must_change_password: !!e._mustChange,
     department: e.department, departments: e.departments,
     role: e.role, start_date: e.start_date, seniority_years: e.seniority_years,
     annual_leave_days: e.annual_leave_days, used_leave_days: e.used_leave_days,
@@ -671,7 +694,8 @@ function sanitizeEmp(e) {
     // Phân định đơn vị: danh sách phân công + đơn vị đang làm trưởng (rỗng nếu chưa bật)
     units:        unitsEnabled_() ? assignmentsOf_(e.cccd) : [],
     headed_units: unitsEnabled_() ? headedUnits_(e.cccd) : [],
-    is_manager:   unitsEnabled_() ? headedUnits_(e.cccd).length > 0 : isManager(e.role)
+    approves_heads_of: unitsEnabled_() ? approvesHeadsOf_(e.cccd) : [],
+    is_manager:   unitsEnabled_() ? (headedUnits_(e.cccd).length > 0 || approvesHeadsOf_(e.cccd).length > 0) : isManager(e.role)
   };
 }
 
@@ -722,13 +746,22 @@ function handleApiCall(payloadJson) {
 // ROUTER
 // ============================================================
 
+// Các thao tác vẫn cho phép khi tài khoản đang bắt buộc đổi mật khẩu
+var MUST_CHANGE_OPEN_ = { 'login': 1, 'login-with-dept': 1, 'login-admin': 1, 'me': 1, 'logout': 1, 'change-password': 1 };
+
 function route(action, data, token) {
   data = data || {};
   try {
+    if (token && !MUST_CHANGE_OPEN_[action]) {
+      var td = tokenData_(token);
+      if (td && td.mc) return fail_('Bạn cần đổi mật khẩu trước khi tiếp tục', { must_change_password: true });
+    }
     switch (action) {
-      case 'login':               return login(data.cccd);
-      case 'login-with-dept':     return loginWithDept(data.cccd, data.department);
-      case 'login-admin':         return loginAdmin(data.cccd, data.password, data.new_password);
+      case 'login':               return login(data.cccd, data.password);
+      case 'login-with-dept':     return loginWithDept(data.ticket, data.department);
+      case 'login-admin':         return login(data.cccd, data.password);
+      case 'change-password':     return changeOwnPassword(token, data);
+      case 'hr-reset-password':   return hrResetPassword(token, data);
       case 'me':                  return getMe(token);
       case 'logout':              return doLogout(token);
 
@@ -772,8 +805,7 @@ function route(action, data, token) {
       case 'logs':                 return requireAdmin_(token, function () { return getLogs(data); });
       case 'system-info':          return requireAdmin_(token, getSystemInfo);
       case 'logout-all':           return requireAdmin_(token, function (me) { return logoutAll(me, token); });
-      case 'admin-reset-password': return requireAdmin_(token, function (me) { return adminResetPassword(me, data); });
-      case 'change-password':      return requireAdmin_(token, function (me) { return changeOwnPassword(me, data); });
+      case 'admin-reset-password': return hrResetPassword(token, data);
       default:                    return fail_('Unknown action: "' + action + '"', { version: CONFIG.VERSION });
     }
   } catch (err) {
@@ -793,122 +825,160 @@ function requireAdmin_(token, fn) {
 // ĐĂNG NHẬP / TOKEN
 // ============================================================
 
-function login(cccd) {
+function login(cccd, password) {
   var norm = normalizeCCCD(cccd);
   if (!norm || String(cccd).replace(/\D/g, '').length !== 12) return fail_('Vui lòng nhập đủ 12 số CCCD');
+  password = String(password || '');
+  if (!password) return fail_('Vui lòng nhập mật khẩu');
   var emp = findEmployeeByCCCD(norm);
-  if (!emp) return fail_('CCCD không tồn tại. Liên hệ phòng Nhân sự.');
+  if (!emp) return fail_('CCCD hoặc mật khẩu không đúng');
 
-  // Quản trị hệ thống: bắt buộc thêm mật khẩu
-  if (isAdmin(emp.role)) {
-    return ok_({ needPassword: true, hasPassword: !!getAdminPw_(emp.cccd), name: emp.name, cccd: emp.cccd,
-                 min_length: CONFIG.ADMIN_PW_MIN_LENGTH });
+  var cache = CacheService.getScriptCache(), failKey = 'PWFAIL_' + emp.cccd;
+  var fails = parseInt(cache.get(failKey) || '0', 10);
+  if (fails >= CONFIG.ADMIN_PW_MAX_FAILS) return fail_('Sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.');
+
+  var stored = getPw_(emp.cccd);
+  // Chưa đặt mật khẩu (lần đầu, hoặc HR vừa đặt lại) → mật khẩu mặc định là số CCCD
+  var okPw = stored ? hashPw_(stored.salt, password) === stored.hash : password === emp.cccd;
+  if (!okPw) {
+    cache.put(failKey, String(fails + 1), CONFIG.ADMIN_PW_LOCK_SEC);
+    logActivity('LOGIN_FAIL', emp.cccd, 'Sai mật khẩu lần ' + (fails + 1));
+    var left = CONFIG.ADMIN_PW_MAX_FAILS - fails - 1;
+    return fail_(left > 0 ? 'CCCD hoặc mật khẩu không đúng. Còn ' + left + ' lần thử.' : 'Sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.');
   }
+  cache.remove(failKey);
+  var mustChange = !stored;
 
   if (!unitsEnabled_() && isManager(emp.role) && emp.departments.length > 1) {
-    return ok_({ needSelectDept: true, departments: emp.departments, name: emp.name, cccd: emp.cccd });
+    var ticket = Utilities.getUuid();
+    cache.put('DEPTTICKET_' + ticket, JSON.stringify({ cccd: emp.cccd, mc: mustChange }), 300);
+    return ok_({ needSelectDept: true, ticket: ticket, departments: emp.departments, name: emp.name, cccd: emp.cccd });
   }
-  return issueToken_(emp, emp.department);
+  return issueToken_(emp, emp.department, mustChange);
 }
 
-function loginWithDept(cccd, department) {
-  if (!cccd || !department) return fail_('Thiếu thông tin');
-  var emp = findEmployeeByCCCD(cccd);
+/** Chỉ dùng khi chưa bật phân định đơn vị: chọn đơn vị sau khi đã nhập đúng mật khẩu */
+function loginWithDept(ticket, department) {
+  if (!ticket || !department) return fail_('Thiếu thông tin');
+  var cache = CacheService.getScriptCache();
+  var t = parseJSON_(cache.get('DEPTTICKET_' + ticket), null);
+  if (!t) return fail_('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+  cache.remove('DEPTTICKET_' + ticket);
+  var emp = findEmployeeByCCCD(t.cccd);
   if (!emp) return fail_('CCCD không tồn tại');
-  if (isAdmin(emp.role)) return fail_('Tài khoản Quản trị phải đăng nhập bằng mật khẩu');
   if (emp.departments.indexOf(department) === -1) return fail_('Đơn vị không hợp lệ');
   emp.department = department;
-  return issueToken_(emp, department);
+  return issueToken_(emp, department, t.mc);
 }
 
 // ============================================================
-// MẬT KHẨU QUẢN TRỊ (lưu dạng băm SHA-256 + salt trong Script Properties)
-// Quên mật khẩu: admin khác đặt lại trong trang Hệ thống, hoặc xóa thuộc tính
-// ADMINPW_<cccd> trong Apps Script → Cài đặt dự án → Thuộc tính tập lệnh.
+// MẬT KHẨU (mọi tài khoản) — băm SHA-256 + salt, lưu trong Script Properties (PW_<cccd>), không lưu trong Sheet.
+// Chưa có mật khẩu → mật khẩu mặc định là số CCCD và bắt buộc đổi ngay sau khi đăng nhập.
+// HR đặt lại = xóa PW_<cccd> → quay về mật khẩu mặc định.
 // ============================================================
 
 function hashPw_(salt, pw) {
   var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + pw, Utilities.Charset.UTF_8);
   return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
 }
-function getAdminPw_(cccd) { return parseJSON_(PropertiesService.getScriptProperties().getProperty('ADMINPW_' + cccd), null); }
-function setAdminPw_(cccd, pw) {
-  var salt = Utilities.getUuid();
-  PropertiesService.getScriptProperties().setProperty('ADMINPW_' + cccd, JSON.stringify({ salt: salt, hash: hashPw_(salt, pw), at: new Date().toISOString() }));
+function getPw_(cccd) {
+  var props = PropertiesService.getScriptProperties();
+  return parseJSON_(props.getProperty('PW_' + cccd) || props.getProperty('ADMINPW_' + cccd), null);   // ADMINPW_: bản cũ
 }
-function validatePw_(pw) {
+function getAdminPw_(cccd) { return getPw_(cccd); }
+function setPw_(cccd, pw) {
+  var salt = Utilities.getUuid(), props = PropertiesService.getScriptProperties();
+  props.setProperty('PW_' + cccd, JSON.stringify({ salt: salt, hash: hashPw_(salt, pw), at: new Date().toISOString() }));
+  props.deleteProperty('ADMINPW_' + cccd);
+}
+function clearPw_(cccd) {
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty('PW_' + cccd);
+  props.deleteProperty('ADMINPW_' + cccd);
+}
+function validatePw_(pw, cccd) {
   pw = String(pw || '');
   if (pw.length < CONFIG.ADMIN_PW_MIN_LENGTH) return 'Mật khẩu phải có ít nhất ' + CONFIG.ADMIN_PW_MIN_LENGTH + ' ký tự';
   if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return 'Mật khẩu phải có cả chữ và số';
+  if (cccd && pw.indexOf(cccd) !== -1) return 'Mật khẩu không được chứa số CCCD';
   return '';
 }
 
-function loginAdmin(cccd, password, newPassword) {
-  var emp = findEmployeeByCCCD(cccd);
-  if (!emp || !isAdmin(emp.role)) return fail_('Tài khoản không phải Quản trị hệ thống');
-
-  var cache = CacheService.getScriptCache();
-  var failKey = 'ADMINFAIL_' + emp.cccd;
-  var fails = parseInt(cache.get(failKey) || '0', 10);
-  if (fails >= CONFIG.ADMIN_PW_MAX_FAILS) return fail_('Sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.');
-
-  var stored = getAdminPw_(emp.cccd);
-  if (!stored) {
-    // Lần đầu: tạo mật khẩu
-    var err = validatePw_(newPassword);
-    if (err) return fail_(err);
-    setAdminPw_(emp.cccd, newPassword);
-    logActivity('ADMIN_SET_PASSWORD', emp.cccd, 'Tạo mật khẩu lần đầu');
-  } else if (hashPw_(stored.salt, String(password || '')) !== stored.hash) {
-    cache.put(failKey, String(fails + 1), CONFIG.ADMIN_PW_LOCK_SEC);
-    logActivity('ADMIN_LOGIN_FAIL', emp.cccd, 'Sai mật khẩu lần ' + (fails + 1));
-    var left = CONFIG.ADMIN_PW_MAX_FAILS - fails - 1;
-    return fail_(left > 0 ? 'Mật khẩu không đúng. Còn ' + left + ' lần thử.' : 'Sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.');
-  }
-  cache.remove(failKey);
-  return issueToken_(emp, emp.department);
+/** Đăng xuất mọi phiên của một người (trừ token giữ lại) */
+function revokeTokensOf_(cccd, keepToken) {
+  var props = PropertiesService.getScriptProperties(), all = props.getProperties(), n = 0;
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('TOKEN_') !== 0 || k === 'TOKEN_' + keepToken) return;
+    var d = parseJSON_(all[k], null);
+    if (d && d.cccd === cccd) { props.deleteProperty(k); n++; }
+  });
+  return n;
 }
 
-function changeOwnPassword(me, data) {
-  var stored = getAdminPw_(me.cccd);
-  if (stored && hashPw_(stored.salt, String(data.old_password || '')) !== stored.hash) return fail_('Mật khẩu hiện tại không đúng');
-  var err = validatePw_(data.new_password);
+function changeOwnPassword(token, data) {
+  var me = verifyToken(token);
+  if (!me) return authFail_();
+  var stored = getPw_(me.cccd), oldPw = String(data.old_password || '');
+  var okOld = stored ? hashPw_(stored.salt, oldPw) === stored.hash : oldPw === me.cccd;
+  if (!okOld) return fail_('Mật khẩu hiện tại không đúng');
+  var err = validatePw_(data.new_password, me.cccd);
   if (err) return fail_(err);
-  setAdminPw_(me.cccd, data.new_password);
-  logActivity('ADMIN_CHANGE_PASSWORD', me.cccd, '');
-  return ok_({ message: 'Đã đổi mật khẩu' });
+  if (String(data.new_password) === oldPw) return fail_('Mật khẩu mới phải khác mật khẩu hiện tại');
+  setPw_(me.cccd, data.new_password);
+  // Bỏ cờ bắt buộc đổi trên phiên hiện tại, đăng xuất các phiên khác
+  var props = PropertiesService.getScriptProperties(), td = tokenData_(token);
+  if (td) { td.mc = false; props.setProperty('TOKEN_' + token, JSON.stringify(td)); }
+  revokeTokensOf_(me.cccd, token);
+  logActivity('CHANGE_PASSWORD', me.cccd, stored ? '' : 'Đổi mật khẩu lần đầu');
+  me._mustChange = false;
+  return ok_({ message: 'Đã đổi mật khẩu', user: sanitizeEmp(me) });
 }
 
-/** Xóa mật khẩu của một admin khác → lần đăng nhập sau họ sẽ tạo mật khẩu mới */
-function adminResetPassword(me, data) {
+/** HR đặt lại mật khẩu của một người về mặc định (số CCCD) */
+function hrResetPassword(token, data) {
+  var me = verifyToken(token);
+  if (!me) return authFail_();
+  if (!isHR(me.role)) return fail_('Chỉ Nhân sự mới có quyền đặt lại mật khẩu');
   var target = findEmployeeByCCCD(data.cccd);
-  if (!target || !isAdmin(target.role)) return fail_('Không tìm thấy tài khoản Quản trị');
+  if (!target) return fail_('Không tìm thấy nhân viên');
   if (target.cccd === me.cccd) return fail_('Dùng chức năng "Đổi mật khẩu" cho tài khoản của bạn');
-  PropertiesService.getScriptProperties().deleteProperty('ADMINPW_' + target.cccd);
-  CacheService.getScriptCache().remove('ADMINFAIL_' + target.cccd);
-  logActivity('ADMIN_RESET_PASSWORD', me.cccd, target.cccd);
-  return ok_({ message: 'Đã đặt lại mật khẩu cho ' + target.name + '. Người này sẽ tạo mật khẩu mới ở lần đăng nhập tới.' });
+  if (isAdmin(target.role) && !isAdmin(me.role)) return fail_('Không thể đặt lại mật khẩu tài khoản Quản trị hệ thống');
+  clearPw_(target.cccd);
+  CacheService.getScriptCache().remove('PWFAIL_' + target.cccd);
+  var n = revokeTokensOf_(target.cccd, '');
+  logActivity('RESET_PASSWORD', me.cccd, target.cccd + ' ' + target.name + ' (đăng xuất ' + n + ' phiên)');
+  return ok_({ message: 'Đã đặt lại mật khẩu cho ' + target.name + '. Mật khẩu đăng nhập là số CCCD, người này sẽ phải đổi mật khẩu ngay.' });
 }
 
-function issueToken_(emp, department) {
+function issueToken_(emp, department, mustChange) {
   purgeExpiredTokens_();
   var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   PropertiesService.getScriptProperties().setProperty('TOKEN_' + token, JSON.stringify({
-    cccd: emp.cccd, dept: department || '', expiry: Date.now() + CONFIG.TOKEN_TTL_MS
+    cccd: emp.cccd, dept: department || '', expiry: Date.now() + CONFIG.TOKEN_TTL_MS, v: 2, mc: !!mustChange
   }));
-  logActivity('LOGIN', emp.cccd, 'dept=' + department + ' role=' + emp.role);
-  return ok_({ token: token, user: sanitizeEmp(emp) });
+  logActivity('LOGIN', emp.cccd, 'dept=' + department + ' role=' + emp.role + (mustChange ? ' (mật khẩu mặc định)' : ''));
+  emp._mustChange = !!mustChange;
+  return ok_({ token: token, user: sanitizeEmp(emp), must_change_password: !!mustChange });
+}
+
+/** Dữ liệu phiên; phiên tạo trước bản có mật khẩu (thiếu v=2) coi như hết hạn */
+function tokenData_(token) {
+  if (!token) return null;
+  var props = PropertiesService.getScriptProperties();
+  var d = parseJSON_(props.getProperty('TOKEN_' + token), null);
+  if (!d) return null;
+  if (Date.now() > d.expiry || d.v !== 2) { props.deleteProperty('TOKEN_' + token); return null; }
+  return d;
 }
 
 function verifyToken(token) {
   if (!token) return null;
   try {
-    var props = PropertiesService.getScriptProperties();
-    var d = parseJSON_(props.getProperty('TOKEN_' + token), null);
+    var d = tokenData_(token);
     if (!d) return null;
-    if (Date.now() > d.expiry) { props.deleteProperty('TOKEN_' + token); return null; }
     var emp = findEmployeeByCCCD(d.cccd);
     if (emp && d.dept && emp.departments.indexOf(d.dept) !== -1) emp.department = d.dept;
+    if (emp) emp._mustChange = !!d.mc;
     return emp;
   } catch (_) { return null; }
 }
@@ -1043,8 +1113,9 @@ function createLeaveRequest(token, data) {
     head = unitHead_(unit);
     if (!head) return fail_('Đơn vị ' + unit + ' chưa có trưởng đơn vị. Liên hệ HR.');
   }
-  // Trưởng đơn vị tự duyệt khi đơn đứng tên đơn vị mình đứng đầu
-  var selfApproved = unitsEnabled_() ? head === emp.cccd : isManager(emp.role);
+  // Trưởng đơn vị tự duyệt khi đơn đứng tên đơn vị mình đứng đầu, trừ khi đơn vị có người duyệt trưởng (UNITS cột F)
+  var approverId_ = unitsEnabled_() ? approverFor_(emp.cccd, unit) : '';
+  var selfApproved = unitsEnabled_() ? approverId_ === '' : isManager(emp.role);
 
   var lecturer  = isLecturerEmp_(emp);
   var leaveType = data.leave_type === CONFIG.LEAVE_TYPES.SUMMER_COMP ? CONFIG.LEAVE_TYPES.SUMMER_COMP : CONFIG.LEAVE_TYPES.ANNUAL;
@@ -1155,8 +1226,14 @@ function getLeaveRequests(token, params) {
   var myDepts = emp.departments;
   var mine    = function (r) { return r.employee_id === myCCCD; };
   var myUnits = unitsEnabled_() ? headedUnits_(myCCCD) : null;
-  var isMgr   = myUnits ? myUnits.length > 0 : isManager(emp.role);
-  var managesUnit = function (r) { return myUnits ? myUnits.indexOf(r.department) !== -1 : myDepts.indexOf(r.department) !== -1; };
+  var headsOf = myUnits ? approvesHeadsOf_(myCCCD) : [];
+  var isMgr   = myUnits ? (myUnits.length > 0 || headsOf.length > 0) : isManager(emp.role);
+  var managesUnit = function (r) {
+    if (!myUnits) return myDepts.indexOf(r.department) !== -1;
+    if (myUnits.indexOf(r.department) !== -1) return true;
+    // Đơn của trưởng đơn vị mà mình là người duyệt
+    return headsOf.indexOf(r.department) !== -1 && unitHead_(r.department) === r.employee_id;
+  };
 
   if (scope === 'mine') {
     rows = rows.filter(mine);
@@ -1228,7 +1305,7 @@ function checkApproveScope_(emp, reqId) {
   if (isHR(emp.role)) return '';
   if (req.employee_id === emp.cccd) return 'Không thể tự duyệt đơn của chính mình';
   if (unitsEnabled_()) {
-    return unitHead_(req.department) === emp.cccd ? '' : 'Đơn không thuộc đơn vị bạn quản lý';
+    return approverFor_(req.employee_id, req.department) === emp.cccd ? '' : 'Đơn không thuộc phạm vi bạn được duyệt';
   }
   if (emp.departments.indexOf(req.department) === -1) return 'Đơn không thuộc đơn vị bạn quản lý';
   return '';
@@ -1272,10 +1349,18 @@ function rejectRequest(token, data) {
   return ok_({ message: 'Đã từ chối đơn nghỉ phép' });
 }
 
+/** HR không xác nhận / trả lại đơn của chính mình */
+function hrOwnRequestBlock_(emp, reqId) {
+  var req = getRequestById(reqId);
+  if (req && req.employee_id === emp.cccd) return fail_('Không thể tự xử lý đơn của chính mình. Nhờ cán bộ Nhân sự khác thực hiện.');
+  return null;
+}
+
 function hrConfirm(token, data) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
   if (!isHR(emp.role)) return fail_('Chỉ Nhân sự mới có quyền');
+  var own = hrOwnRequestBlock_(emp, data.request_id); if (own) return own;
   var note = String(data.note || '').trim() || 'Nhân sự đã ghi nhận';
 
   var r = updateStatus_(emp, data.request_id, CONFIG.STATUS.HR_CONFIRMED, note, 'hr',
@@ -1293,6 +1378,7 @@ function hrReturn(token, data) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
   if (!isHR(emp.role)) return fail_('Chỉ Nhân sự mới có quyền trả lại');
+  var own = hrOwnRequestBlock_(emp, data.request_id); if (own) return own;
   var note = String(data.note || '').trim();
   if (!data.request_id) return fail_('Thiếu mã đơn');
   if (!note) return fail_('Vui lòng nhập lý do trả lại');
@@ -1385,6 +1471,7 @@ function hrConfirmReturn(token, data) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
   if (!isHR(emp.role)) return fail_('Chỉ Nhân sự mới có quyền xác nhận trả phép');
+  var own = hrOwnRequestBlock_(emp, data.request_id); if (own) return own;
   if (!data.request_id) return fail_('Thiếu mã đơn');
   var note = String(data.note || '').trim();
 
@@ -1439,6 +1526,7 @@ function hrRejectReturn(token, data) {
   var emp = verifyToken(token);
   if (!emp) return authFail_();
   if (!isHR(emp.role)) return fail_('Chỉ Nhân sự mới có quyền');
+  var own = hrOwnRequestBlock_(emp, data.request_id); if (own) return own;
   var note = String(data.note || '').trim();
   if (!data.request_id) return fail_('Thiếu mã đơn');
   if (!note) return fail_('Vui lòng nhập lý do từ chối');
@@ -1528,7 +1616,8 @@ function getStats(token) {
   for (var i = 1; i < data.length; i++) {
     if (!data[i][LR.ID]) continue;
     var r = mapRequest_(data[i]);
-    if (!isHR(emp.role) && myDepts.indexOf(r.department) === -1) continue;
+    if (!isHR(emp.role) && myDepts.indexOf(r.department) === -1 &&
+        !(unitsEnabled_() && approverFor_(r.employee_id, r.department) === emp.cccd)) continue;
     total++;
     var b = baseStatus(r.status);
     if (count.hasOwnProperty(b)) count[b]++;
@@ -1566,8 +1655,10 @@ function getEmployees(token) {
   var usage = leaveUsageMap_(ly);
   var em = loadEmployeeMap_();
   var units = unitsEnabled_();
+  var pwProps = PropertiesService.getScriptProperties().getProperties();
   var list = em.order.map(function (c) {
     var e = withLeave_(em.map[c], usage, ly);
+    e.has_password = !!(pwProps['PW_' + c] || pwProps['ADMINPW_' + c]);
     if (units) {
       e.units = assignmentsOf_(c);
       e.headed_units = headedUnits_(c);
@@ -1711,8 +1802,9 @@ function updateEmployee(token, data) {
         moved++;
       }
       var props = PropertiesService.getScriptProperties();
-      var pw = props.getProperty('ADMINPW_' + cccd);
-      if (pw) { props.setProperty('ADMINPW_' + newCCCD, pw); props.deleteProperty('ADMINPW_' + cccd); }
+      var pw = props.getProperty('PW_' + cccd) || props.getProperty('ADMINPW_' + cccd);
+      if (pw) { props.setProperty('PW_' + newCCCD, pw); props.deleteProperty('PW_' + cccd); props.deleteProperty('ADMINPW_' + cccd); }
+      revokeTokensOf_(cccd, '');
     }
     logActivity('UPDATE_EMP', emp.cccd, cccd + (newCCCD ? ' → ' + newCCCD + ' (chuyển ' + moved + ' đơn)' : '') +
                 (data.role ? ' role=' + data.role : ''));
@@ -1755,7 +1847,7 @@ function deleteEmployee(me, data) {
       }
       invalidate_(CONFIG.SHEETS.ASSIGNMENTS);
     }
-    if (removed.length === total) PropertiesService.getScriptProperties().deleteProperty('ADMINPW_' + cccd);
+    if (removed.length === total) { clearPw_(cccd); revokeTokensOf_(cccd, ''); }
     // Lưu bản sao dòng đã xóa vào nhật ký để có thể khôi phục thủ công
     logActivity('DELETE_EMP', me.cccd, cccd + ' dept=' + dept + ' data=' + JSON.stringify(removed));
     var name = removed[0][EC.NAME];
@@ -2203,7 +2295,7 @@ function notifyManagerNewRequest(emp, requestId, fromDate, toDate, days, reason,
   var daysText = halfDay && halfDay !== 'none'
     ? '0.5 ngày (' + (halfDay === 'morning' ? 'Buổi sáng' : 'Buổi chiều') + ')'
     : days + ' ngày làm việc';
-  var head = unitsEnabled_() ? unitHead_(dept) : '';
+  var head = unitsEnabled_() ? approverFor_(emp.cccd, dept) : '';
   var recipients = head ? [personOf_(head)].filter(Boolean) : findManagerContacts_(dept, emp.cccd);
   recipients.forEach(function (m) {
     sendNotification(m.email, '[Cần duyệt] Đơn xin nghỉ phép của ' + emp.name,
