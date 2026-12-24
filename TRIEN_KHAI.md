@@ -1,54 +1,46 @@
-# HRM nghỉ phép – bản v7 (HRM_V360)
+# HRM nghỉ phép – bản v8 (HRM_V400): đăng nhập bằng tên người dùng, bỏ CCCD
 
-## Mới trong v7: đăng nhập bằng mật khẩu
-- Tên đăng nhập: số CCCD. Mật khẩu lần đầu: số CCCD → bắt buộc đổi ngay (máy chủ chặn mọi thao tác cho tới khi đổi).
-- Mật khẩu mới: ≥ 8 ký tự, có chữ và số, không chứa số CCCD. Sai 5 lần → khóa 15 phút.
-- Mật khẩu lưu dạng băm + salt trong Thuộc tính tập lệnh (PW_<cccd>), không nằm trong Google Sheet.
-- Mọi người: nút "🔑 Đổi mật khẩu" ở thanh bên.
-- HR: trang Nhân viên có cột "Mật khẩu" (Đã đổi/Chưa đổi) và nút 🔑 đặt lại mật khẩu về số CCCD
-  (đăng xuất người đó, buộc đổi lại). HR không đặt lại được tài khoản admin và của chính mình.
-- HR không tự xác nhận / trả lại đơn của chính mình.
-- Phiên đăng nhập cũ tự hết hiệu lực sau khi cập nhật: mọi người đăng nhập lại.
-- Phải cập nhật CẢ Code.gs VÀ index.html cùng lúc (giao diện cũ không gửi mật khẩu).
+## Thay đổi
+- Tên đăng nhập = chữ cái đầu của họ và tên đệm + tên, không dấu, chữ thường (Nguyễn Thành Tân → `nttan`).
+  Gõ hoa/thường đều được. Trùng → viết đủ tên đệm cuối (`nthonggiang`, `nthuonggiang`). Quản trị: `admin`.
+- Mật khẩu lần đầu (và sau khi HR bấm 🔑 đặt lại) = chính tên đăng nhập → bắt buộc đổi ngay.
+  Mật khẩu mới: ≥ 8 ký tự, có chữ và số, không chứa tên đăng nhập.
+- Người đã đổi mật khẩu ở bản v7: GIỮ NGUYÊN mật khẩu, chỉ đổi cách gõ tên đăng nhập.
+- Tên đăng nhập là mã của mỗi người ở mọi sheet (EMPLOYEES, ASSIGNMENTS, UNITS, LEAVE_REQUESTS, LOGS,
+  HOLIDAY_SETTINGS). Không còn CCCD trong dữ liệu, giao diện, file Excel xuất ra.
+- UNITS: cột C đổi tên `head_user`, cột F `nguoi_duyet_truong_user`.
+- Thêm nhân viên: hệ thống tự gợi ý tên đăng nhập từ họ tên, HR sửa được. HR đổi được tên đăng nhập
+  (đơn nghỉ, đơn vị, mật khẩu chuyển theo).
 
----
-# Bản v6 (HRM_V350)
+## Đã chuẩn bị sẵn
+- Sheet EMPLOYEES cột G `username_moi`: tên đăng nhập mới của 171 người (hàm chuyển đổi đọc cột này,
+  xong sẽ tự xóa cột). Muốn đổi tên nào thì sửa thẳng ở cột G TRƯỚC khi chạy bước 3.
 
-## Mới trong v6: người duyệt đơn của trưởng đơn vị
-- Sheet UNITS thêm cột F `nguoi_duyet_truong_cccd`, G `nguoi_duyet_truong_ten` (đã điền: Nguyễn Đức Tuấn cho 14 đơn vị).
-- Trưởng đơn vị tạo đơn → nếu cột F có CCCD: chờ người đó duyệt → HR xác nhận. Cột F trống: tự duyệt → HR như trước.
-- Người duyệt thấy đơn của trưởng đơn vị trong "Chờ phê duyệt", nhận email, xem được phép và thống kê của các trưởng đó.
-- "Kiểm tra dữ liệu" báo khi người duyệt không có trong EMPLOYEES.
-- Chỉ thay đổi apps-script/Code.gs. index.html giữ nguyên bản v5.
+## Các bước triển khai (làm buổi tối, khoảng 15 phút)
+1. Apps Script → mở Code.gs → xóa hết → dán `apps-script/Code.gs` mới → 💾 Lưu.
+   CHƯA bấm Triển khai.
+2. Ở ô chọn hàm (cạnh nút ▷ Chạy) chọn `chuyenDoi1_KiemTra` → ▷ Chạy.
+   Nhật ký thực thi phải ghi "Sẵn sàng: 171 người ...". Nếu báo lỗi: sửa theo danh sách rồi chạy lại.
+3. Chọn `chuyenDoi2_ThucHien` → ▷ Chạy. Hàm tự sao lưu 6 sheet (BK_V8_...), rồi chuyển toàn bộ dữ liệu,
+   chuyển mật khẩu và đăng xuất mọi người. Chỉ chạy được một lần.
+4. Triển khai → Quản lý các bản triển khai → ✏️ → Phiên bản: Phiên bản mới → Triển khai.
+   (Địa chỉ Web App giữ nguyên.)
+5. GitHub `td-ship-it/npn`: thay `public/index.html` (và thư mục `tests/`) → Commit. Cloudflare tự cập nhật.
+6. Thử đăng nhập: `nttan` + mật khẩu hiện tại của anh; một người chưa đổi mật khẩu: tên + mật khẩu = tên.
+   Trang Nhân viên → 🔍 Kiểm tra dữ liệu: không còn lỗi.
+7. Chọn `chuyenDoi3_TimMaCu` → ▷ Chạy: phải ghi "Không còn mã cũ trong các sheet dữ liệu".
+8. Sau vài ngày chạy ổn: chọn `chuyenDoi4_XoaSaoLuu` → ▷ Chạy (xóa mọi sheet BK_, kể cả các bản sao lưu cũ
+   từ bản v5 vẫn còn CCCD).
 
----
-# Bản v5 (HRM_V340)
+## Xóa sạch hoàn toàn (tùy chọn)
+Lịch sử phiên bản của Google Sheet vẫn giữ dữ liệu cũ có CCCD. Muốn sạch hẳn:
+Tệp → Tạo bản sao (bản sao không mang lịch sử phiên bản) → đổi `SPREADSHEET_ID` trong Code.gs sang file mới
+→ Lưu → Triển khai phiên bản mới → kiểm tra → xóa file cũ (hoặc cất nơi chỉ anh truy cập).
 
-Bản này gồm toàn bộ thay đổi của v4 (nghỉ hè/ngày lễ/nghỉ bù hè, bỏ trần 18 ngày, bỏ chọn đơn vị) và thêm:
-
-## Vai trò chỉ ghi một nơi
-| Thông tin | Ghi ở |
-|---|---|
-| Họ tên, email, ngày vào làm | EMPLOYEES |
-| Quyền hệ thống | EMPLOYEES `role`: employee / hr / admin |
-| Đơn vị chính, kiêm nhiệm | ASSIGNMENTS |
-| Giảng viên hay nhân viên | ASSIGNMENTS `vai_tro`: giảng viên / nhân viên |
-| Trưởng đơn vị | UNITS `head_cccd` (trưởng bộ môn tự động là giảng viên) |
-
-- Bỏ bước chọn đơn vị khi đăng nhập.
-- Trưởng đơn vị (theo UNITS) duyệt, xem thống kê, xem phép nhân viên dù cột role ghi employee.
-- Trang Nhân viên (HR): hiện vai trò theo phân công, đơn vị chính, số đơn vị kiêm nhiệm.
-  Thêm nhân viên mới tự tạo dòng ASSIGNMENTS. Sửa tên/CCCD/đơn vị chính tự cập nhật ASSIGNMENTS và UNITS.
-  Không xóa được người đang là trưởng đơn vị.
-- Nút "🔍 Kiểm tra dữ liệu" (trang Nhân viên): báo lỗi giữa EMPLOYEES, UNITS, ASSIGNMENTS.
-
-## Đã sửa sẵn trong Google Sheet
-- ASSIGNMENTS: 15 dòng "trưởng đơn vị" → trưởng bộ môn thành "giảng viên"; 3 dòng trưởng phòng kiêm nhiệm (Tươi, Tú Anh, Thành) thành "nhân viên".
-- HOLIDAY_SETTINGS: nghỉ hè GV 07/06–25/06/2027; đã xóa nghỉ Tết riêng GV.
-- LEAVE_REQUESTS: thêm tiêu đề cột R–T.
-
-## Chưa sửa (chỉ làm SAU khi đã triển khai v5)
-- EMPLOYEES: đổi role manager → employee, gộp dòng trùng. Chạy `chayMigration4_GonVaiTro` (có sao lưu).
+## Nếu có sự cố
+Không tự khôi phục từ sheet BK_ (mật khẩu đã được chuyển sang tên mới). Chụp nhật ký thực thi và báo lại.
 
 ## Kiểm thử
-backend 75/75 · units 25/25 · holidays 22/22 · roles 38/38 · headapprover 28/28 · backend (có mật khẩu) 84/84. Đã chạy thử giao diện trên trình duyệt với dữ liệu giả.
+`node tests/backend.test.js` (86), `units` (25), `holidays` (22), `roles` (32), `headapprover` (28),
+`migration` (16) — tất cả đạt. Chuyển đổi đã chạy thử trên bản sao dữ liệu thật: 894 ô mã, 243 chỗ trong
+lịch sử/nhật ký, mật khẩu chuyển đúng, không còn mã cũ, luồng duyệt (trưởng ĐV → ndtuan) chạy đúng.
